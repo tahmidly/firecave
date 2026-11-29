@@ -54,7 +54,6 @@ export function ProjectPicker({ cwd, recent, onPick, onBrowse, onNone, mobile = 
           )}
         </DropdownMenuContent>
       </DropdownMenu>
-      {cwd && <span className="min-w-0 truncate text-faint" dir="rtl" title={cwd}><bdi>{cwd}</bdi></span>}
     </div>
   );
 }
