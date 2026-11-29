@@ -120,8 +120,9 @@ function TipChip({ tip, children }: { tip: ReactNode; children: ReactNode }) {
 type LimitWindow = { label: string; pct: number; resets: string };
 type Limit = { pct: number; label: string; resets: string; windows?: LimitWindow[]; updated?: string };
 
-const toneText = (pct: number) => (pct >= 90 ? "text-destructive" : pct >= 70 ? "text-warning" : undefined);
-const toneBar = (pct: number) => (pct >= 90 ? "bg-destructive" : pct >= 70 ? "bg-warning" : "bg-primary");
+// opencode's black-and-white look: the used share is drawn in the text colour; red only when nearly out.
+const toneText = (pct: number) => (pct >= 90 ? "text-destructive" : undefined);
+const toneBar = (pct: number) => (pct >= 90 ? "bg-destructive" : "bg-foreground");
 
 /**
  * The plan-limit readout: a 14px ring with the 5-hour share drawn, then "{pct}%". Click it for a card with every
@@ -144,19 +145,14 @@ function LimitReadout({ limit, className }: { limit: Limit; className?: string }
         <svg viewBox="0 0 14 14" className="size-3.5 shrink-0 -rotate-90" aria-hidden>
           <circle cx="7" cy="7" r={r} fill="none" stroke="var(--border-strong)" strokeWidth="1.5" />
           {pct > 0 && (
-            <circle cx="7" cy="7" r={r} fill="none" stroke="currentColor" className={toneText(pct) ?? "text-primary"} strokeWidth="1.5" strokeDasharray={`${(pct / 100) * c} ${c}`} strokeLinecap="round" />
+            <circle cx="7" cy="7" r={r} fill="none" stroke="currentColor" className={toneText(pct) ?? "text-foreground"} strokeWidth="1.5" strokeDasharray={`${(pct / 100) * c} ${c}`} strokeLinecap="round" />
           )}
         </svg>
         <span className={toneText(pct)}>{pct}%</span>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" side="top" sideOffset={8} className="w-72 p-0">
-        <div className="flex flex-col gap-3.5 p-3.5">
-          <div className="flex items-center gap-2">
-            <span className="flex size-6 items-center justify-center rounded-[6px] bg-primary/12 text-primary">
-              <Icon name="status" size={14} />
-            </span>
-            <span className="text-[13px] font-[530] text-foreground">Plan usage</span>
-          </div>
+      <DropdownMenuContent align="end" side="top" sideOffset={8} className="w-80 p-0">
+        <div className="flex flex-col gap-4 p-4">
+          <span className="text-[13px] font-[530] text-foreground">Plan usage</span>
           {windows.map((w) => {
             const v = Math.max(0, Math.min(100, Math.round(w.pct)));
             return (
@@ -165,7 +161,7 @@ function LimitReadout({ limit, className }: { limit: Limit; className?: string }
                   <span className="font-[530] text-foreground">{w.label}</span>
                   <span className={cn("tabular-nums text-muted-foreground", toneText(v))}>{v}%</span>
                 </div>
-                <div className="h-1.5 overflow-hidden rounded-full bg-layer-3">
+                <div className="h-1 overflow-hidden rounded-full bg-layer-3">
                   <div className={cn("h-full rounded-full transition-[width]", toneBar(v))} style={{ width: `${v}%` }} />
                 </div>
                 {w.resets && <span className="text-[12px] leading-4 text-faint">{w.resets}</span>}
@@ -173,7 +169,6 @@ function LimitReadout({ limit, className }: { limit: Limit; className?: string }
             );
           })}
         </div>
-        {limit.updated && <div className="border-t border-border-muted px-3.5 py-2 text-[11px] leading-4 text-faint">Updated {limit.updated} · from your Claude plan</div>}
       </DropdownMenuContent>
     </DropdownMenu>
   );
