@@ -544,35 +544,6 @@ app.whenReady().then(async () => {
   // Projects: desktop only (creating folders and opening Explorer are local actions).
   ipcMain.handle("project:defaultParent", () => defaultProjectParent());
   ipcMain.handle("project:create", (_e, opts: unknown) => createProject(opts));
-  // Parallel agents: each extra agent gets its own git worktree (a sibling "<repo>-agents" folder, branch firecave/agent-…),
-  // so agents never edit the same files. Uncommitted changes are not copied; the worktree starts from HEAD.
-  ipcMain.handle("project:worktree", (_e, cwd: unknown, n: unknown) => {
-    if (typeof cwd !== "string" || !path.isAbsolute(cwd) || !isApprovedRoot(cwd)) throw new Error("Project folder was not selected by the user");
-    const idx = Number(n);
-    if (!Number.isInteger(idx) || idx < 1 || idx > 8) throw new Error("Invalid agent number");
-    let top: string;
-    try {
-      top = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd, windowsHide: true, timeout: 10_000 }).toString().trim();
-    } catch {
-      throw new Error("Not a git repository: turn off separate worktrees, or run git init first");
-    }
-    top = path.resolve(top);
-    const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 12);
-    const name = `agent-${stamp}-${idx}`;
-    const dir = path.join(path.dirname(top), `${path.basename(top)}-agents`, name);
-    const branch = `firecave/${name}`;
-    mkdirSync(path.dirname(dir), { recursive: true });
-    try {
-      execFileSync("git", ["worktree", "add", "-b", branch, dir, "HEAD"], { cwd: top, windowsHide: true, timeout: 60_000, stdio: "ignore" });
-    } catch {
-      throw new Error("Could not create a git worktree (does the repository have a first commit?)");
-    }
-    approveRoot(dir);
-    // Keep the same relative folder inside the worktree when the project is a subfolder of the repo.
-    const rel = path.relative(top, path.resolve(cwd));
-    const out = rel && !rel.startsWith("..") ? path.join(dir, rel) : dir;
-    return { path: existsSync(out) ? out : dir, branch };
-  });
   ipcMain.handle("project:reveal", async (_e, dir: unknown) => {
     if (typeof dir !== "string" || !path.isAbsolute(dir) || !existsSync(dir) || !statSync(dir).isDirectory()) throw new Error("Folder not found");
     const err = await shell.openPath(dir);

@@ -296,8 +296,6 @@ export interface LocalClawApi {
   projectDefaultParent?(): Promise<string>;
   /** Desktop only: make a new project folder (optionally `git init`) and return its path. */
   projectCreate?(opts: { parent: string; name: string; git: boolean }): Promise<{ path: string; gitError?: string }>;
-  /** Desktop only: a new git worktree (own branch, next to the repo) for a parallel agent; returns its folder. */
-  projectWorktree?(cwd: string, n: number): Promise<{ path: string; branch: string }>;
   /** Desktop only: open a project folder in Explorer / Finder. */
   projectReveal?(dir: string): Promise<void>;
   /** Desktop only: open a shell (PTY) in an approved project folder, or the home folder when cwd is null. Returns its id. */

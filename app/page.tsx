@@ -8,7 +8,7 @@ import { onCloudApplied } from "@/lib/cloud-events";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/Icon";
 import type { AppMode, ClaudeStatus, Effort, ProviderId, ProviderStatus, RunMessage, Settings } from "@/shared/types";
-import { useConversations, newConversation, type ChatMessage, type Conversation, type ToolCall } from "@/lib/conversations";
+import { useConversations, type ChatMessage, type Conversation, type ToolCall } from "@/lib/conversations";
 import { Sidebar } from "@/components/Sidebar";
 import { RightPanel } from "@/components/RightPanel";
 import { SettingsPage, type SettingsPageId } from "@/components/SettingsPage";
@@ -86,7 +86,7 @@ export default function Home() {
 
 function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: string, v: string) => void }) {
   const defaultModel = settings.defaultModel || "default";
-  const { list, activeId, setActiveId, update, create, add, remove, loaded, ownedRef } = useConversations({
+  const { list, activeId, setActiveId, update, create, remove, loaded, ownedRef } = useConversations({
     cwd: settings.defaultDir || null,
     model: defaultModel,
   });
@@ -106,17 +106,6 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   const [home, setHome] = useState(false);
   /** Which mode Home is showing (Home can show a mode that has no open session yet). */
   const [homeMode, setHomeMode] = useState<AppMode | null>(null);
-  /** Parallel agents: how many sessions one prompt starts, and whether extra agents get their own git worktree. */
-  const [agents, setAgentsRaw] = useState(() => Math.min(4, Math.max(1, Number(loadPref("localclaw.agents")) || 1)));
-  const [worktrees, setWorktreesRaw] = useState(() => loadPref("localclaw.agentWorktrees") !== "0");
-  const setAgents = (n: number) => {
-    setAgentsRaw(n);
-    savePref("localclaw.agents", String(n));
-  };
-  const setWorktrees = (v: boolean) => {
-    setWorktreesRaw(v);
-    savePref("localclaw.agentWorktrees", v ? "1" : "0");
-  };
   /** Session header ⋯ menu: inline rename and delete confirmation. */
   const [renaming, setRenaming] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -476,11 +465,10 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
     const prompt = input.trim();
     if (!prompt || runId || !conv || busyHere) return;
     setInput("");
-    const n = agents > 1 ? agents : 1;
     const title = (c: Conversation) => (c.messages.length === 0 ? prompt.slice(0, 48) : c.title);
     update(conv.id, (c) => ({
       ...c,
-      title: n > 1 ? `${title(c).slice(0, 40)} · 1/${n}` : title(c),
+      title: title(c),
       messages: [
         ...c.messages,
         { id: uid(), role: "user", text: prompt, tools: [] },
@@ -488,36 +476,6 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
       ],
     }));
     void run(conv, prompt, conv.sessionId);
-    if (n > 1) void fanOut(conv, prompt, n);
-  }
-
-  /** Parallel agents: start n-1 more sessions on the same prompt, opened as background tabs. */
-  async function fanOut(base: Conversation, prompt: string, n: number) {
-    const code = (base.mode ?? "code") === "code";
-    for (let i = 2; i <= n; i++) {
-      let cwd = base.cwd;
-      if (code && base.cwd && worktrees && api?.projectWorktree) {
-        try {
-          const wt = await api.projectWorktree(base.cwd, i);
-          cwd = wt.path;
-        } catch (e) {
-          setLog((l) => [...l, `Agent ${i}: ${e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "") : String(e)} — running in the same folder instead.`]);
-        }
-      }
-      const c: Conversation = {
-        ...newConversation(cwd, base.model, base.mode ?? "code"),
-        provider: base.provider,
-        effort: base.effort,
-        title: `${prompt.slice(0, 40)} · ${i}/${n}`,
-        messages: [
-          { id: uid(), role: "user", text: prompt, tools: [] },
-          { id: uid(), role: "assistant", text: "", tools: [] },
-        ],
-      };
-      add(c);
-      setOpenTabs((t) => (t.includes(c.id) ? t : [...t, c.id]));
-      void run(c, prompt, undefined);
-    }
   }
 
   function regenerate() {
@@ -696,10 +654,6 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
       effort={conv.effort ?? "default"}
       onEffort={(e) => update(conv.id, (c) => ({ ...c, effort: e as Effort }))}
       limit={fiveHour}
-      agents={agents}
-      onAgents={setAgents}
-      worktrees={worktrees}
-      onWorktrees={api?.projectWorktree ? setWorktrees : undefined}
     />
   );
 
