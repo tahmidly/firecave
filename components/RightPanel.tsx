@@ -362,7 +362,8 @@ function ContextView({ conv }: { conv: Conversation }) {
     ["User Messages", n(users)],
     ["Assistant Messages", n(assistants)],
     ["Tool Calls", n(tools)],
-    ["Total Cost", st ? `$${st.cost.toFixed(2)}` : "—"],
+    ["Total Cost", st ? `${st.cost.toFixed(2)}` : "—"],
+    ["Session Created", st?.createdAt ? new Date(st.createdAt).toLocaleString() : "—"],
     ["Last Activity", new Date(conv.updatedAt).toLocaleString()],
   ];
   return (

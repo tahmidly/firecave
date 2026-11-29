@@ -907,20 +907,23 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
                   </div>
                   <div className="ml-auto flex items-center gap-1">
                     {!ready && status != null && <span className="mr-2 text-[13px] text-destructive">{status.installed ? "Not signed in" : "Claude Code not found"}</span>}
-                    {usage && (
-                      <button
-                        onClick={() => {
-                          setPanel(true);
-                          setPanelRequest({ kind: "context", n: Date.now() });
-                        }}
-                        className="flex h-7 items-center gap-1.5 rounded-[6px] px-2 text-[13px] text-muted-foreground tabular-nums outline-none hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring active:bg-pressed"
-                        title="Context used by the last turn, and total cost so far"
-                      >
-                        <ContextRing value={usage.contextWindow ? usage.tokens / usage.contextWindow : 0} />
-                        {usage.tokens >= 1000 ? `${Math.round(usage.tokens / 1000)}k` : usage.tokens}
-                        <span className="text-faint">·</span>${usage.cost.toFixed(2)}
-                      </button>
-                    )}
+                    {/* opencode's context readout: ring + tokens, always shown; opens the Context tab. */}
+                    <button
+                      onClick={() => {
+                        setPanel(true);
+                        setPanelRequest({ kind: "context", n: Date.now() });
+                      }}
+                      aria-label="Context usage"
+                      className="flex h-7 items-center gap-1.5 rounded-[6px] px-2 text-[13px] text-muted-foreground tabular-nums outline-none hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring active:bg-pressed"
+                      title={
+                        usage
+                          ? `${usage.tokens.toLocaleString()} tokens${usage.contextWindow ? ` of ${usage.contextWindow.toLocaleString()}` : ""} · ${usage.cost.toFixed(2)} so far`
+                          : "No usage yet: figures appear after the first reply"
+                      }
+                    >
+                      <ContextRing value={usage?.contextWindow ? usage.tokens / usage.contextWindow : 0} />
+                      {!usage ? 0 : usage.tokens >= 1000 ? `${Math.round(usage.tokens / 1000)}k` : usage.tokens}
+                    </button>
                     {mode === "code" && !panel && (
                       <IconButton onClick={() => setPanel(true)} aria-label="Show panel" className="hidden lg:inline-flex">
                         <Icon name="layout-right" />
