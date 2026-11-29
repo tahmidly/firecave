@@ -309,9 +309,7 @@ export function Composer(p: Props) {
               <DropdownMenu>
                 <TipChip tip="Choose model">
                   <TooltipTrigger render={<DropdownMenuTrigger className={cn(chip, "max-w-[280px] justify-start")} />}>
-                    <span className="flex min-w-0 whitespace-nowrap leading-4">
-                      <bdi className="min-w-0 shrink-[2] truncate text-faint">{pm.name}</bdi>
-                      <span className="oc-slash" aria-hidden="true" />
+                    <span className="flex min-w-0 whitespace-nowrap leading-4" title={`${pm.name} · ${model?.label ?? ""}`}>
                       <bdi className="min-w-0 truncate">{model?.label ?? "Select model"}</bdi>
                     </span>
                     <Chevron />
