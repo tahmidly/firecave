@@ -280,11 +280,53 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
 
   useEffect(() => api?.onRunMessage(handle), [api, handle]);
 
+  /** Startup is decided once the sessions load: until then (and for the Home pick) the active session is not a tab. */
+  const started = useRef(false);
+  const quietPick = useRef(false);
+
   useEffect(() => {
-    if (!activeId) return;
+    if (!activeId || !started.current) return;
+    if (quietPick.current) {
+      quietPick.current = false;
+      return;
+    }
     setHome(false); // opening or creating a session leaves Home
     setOpenTabs((t) => (t.includes(activeId) ? t : [...t, activeId]));
-  }, [activeId]);
+    try {
+      localStorage.setItem("localclaw.activeTab", activeId);
+      localStorage.setItem("localclaw.mode", list.find((c) => c.id === activeId)?.mode ?? "code");
+    } catch {
+      /* ignore */
+    }
+  }, [activeId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // On launch / refresh: reopen the tabs that were open (and the last active one). With none, show Home in the
+  // last-used mode. Never open a new tab by itself.
+  useEffect(() => {
+    if (!loaded || started.current) return;
+    started.current = true;
+    const read = (k: string) => {
+      try {
+        return localStorage.getItem(k);
+      } catch {
+        return null;
+      }
+    };
+    const alive = openTabs.filter((id) => list.some((c) => c.id === id));
+    const last = read("localclaw.activeTab");
+    const pick = last && alive.includes(last) ? last : alive[alive.length - 1];
+    if (pick) {
+      setActiveId(pick);
+      return;
+    }
+    const lastMode = read("localclaw.mode") === "chat" ? "chat" : "code";
+    const sameMode = [...list].filter((c) => (c.mode ?? "code") === lastMode).sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    if (sameMode && sameMode.id !== activeId) {
+      quietPick.current = true;
+      setActiveId(sameMode.id);
+    }
+    setHome(true);
+  }, [loaded]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!loaded) return;
