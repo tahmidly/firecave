@@ -29,7 +29,8 @@ interface Props {
   /** Desktop OS, to leave room for the native window controls on the right side */
   platform?: string;
   mode: "chat" | "code";
-  onMode: (m: "chat" | "code") => void;
+  /** Omitted when Chat mode is turned off in Settings: no Chat / Code switch. */
+  onMode?: (m: "chat" | "code") => void;
 }
 
 /**
@@ -88,7 +89,8 @@ export function TitleBar(p: Props) {
         </Hint>
       </div>
 
-      {/* Chat / Code as a segmented switch. */}
+      {/* Chat / Code as a segmented switch (only when Chat mode is enabled in Settings). */}
+      {p.onMode && (<>
       <div role="tablist" aria-label="Mode" className="flex shrink-0 items-center gap-0.5 rounded-[8px] bg-layer-2 p-0.5 [-webkit-app-region:no-drag]">
         {(
           [
@@ -101,7 +103,7 @@ export function TitleBar(p: Props) {
             type="button"
             role="tab"
             aria-selected={p.mode === id}
-            onClick={() => p.onMode(id)}
+            onClick={() => p.onMode?.(id)}
             className={cn(
               "flex h-6 items-center gap-1.5 rounded-[6px] px-2 text-[13px] font-medium outline-none transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
               p.mode === id ? "bg-background text-foreground shadow-btn dark:bg-layer-3" : "text-faint hover:text-foreground",
@@ -113,6 +115,7 @@ export function TitleBar(p: Props) {
         ))}
       </div>
       <div className="h-4 w-px shrink-0 bg-border-muted" />
+      </>)}
 
       <div className="relative min-w-0">
         <div ref={scroller} role="tablist" aria-label="Open sessions" className="no-scrollbar flex min-w-0 items-center gap-1.5 overflow-x-auto [-webkit-app-region:no-drag]">

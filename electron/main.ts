@@ -18,7 +18,7 @@ const REMOTE_DEFAULT: RemoteConfig = { enabled: false, access: "lan", port: 3777
 /** Encrypted named-tunnel token. The "apiKey:" prefix keeps it out of settings:get. */
 const TUNNEL_TOKEN_KEY = "apiKey:cloudflare-tunnel";
 const MAX_ALLOWED_EMAILS = 20;
-const SETTING_KEYS = new Set(["permissionMode", "defaultDir", "defaultModel", "providersEnabled"]);
+const SETTING_KEYS = new Set(["permissionMode", "defaultDir", "defaultModel", "providersEnabled", "chatEnabled"]);
 
 const DEV = process.env.LOCALCLAW_DEV === "1";
 

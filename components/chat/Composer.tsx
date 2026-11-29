@@ -75,7 +75,7 @@ interface Props {
   permission: string;
   onPermission: (p: string) => void;
   mode: "chat" | "code";
-  onMode: (m: "chat" | "code") => void;
+  onMode?: (m: "chat" | "code") => void;
   effort: string;
   onEffort: (e: string) => void;
   className?: string;

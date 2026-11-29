@@ -58,6 +58,7 @@ export const SEARCH_ENTRIES: SearchEntry[] = [
   { id: "cloud-sign-in", page: "account", title: "Sign in", keywords: "account login google github cloud sync" },
   { id: "cloud-sync", page: "account", title: "Cloud sync", keywords: "sync now account google github firebase backup" },
   { id: "permission-mode", page: "preferences", title: "Permission mode", keywords: "ask plan accept edits approve" },
+  { id: "chat-mode", page: "preferences", title: "Chat mode", keywords: "chat code only coding conversation tabs" },
   { id: "auto-accept", page: "preferences", title: "Auto-accept permissions", keywords: "approve edits" },
   { id: "default-folder", page: "preferences", title: "Default project folder", keywords: "directory cwd browse" },
   { id: "language", page: "preferences", title: "Language", keywords: "locale english" },

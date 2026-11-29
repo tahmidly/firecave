@@ -27,7 +27,8 @@ interface Props {
   locked?: boolean;
   onMenu: () => void;
   onNew: () => void;
-  onMode: (m: AppMode) => void;
+  /** Omitted when Chat mode is turned off in Settings. */
+  onMode?: (m: AppMode) => void;
   onPanel: (k: MobilePanelKind) => void;
   onSettings: () => void;
   onToggleTheme: () => void;
@@ -86,6 +87,7 @@ export function MobileHeader(p: Props) {
           <Icon name="outline-dots" size={20} />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" sideOffset={6} className="w-64 max-w-[calc(100vw-16px)] p-1">
+          {p.onMode && (
           <DropdownMenuGroup>
             <DropdownMenuLabel>Mode</DropdownMenuLabel>
             {(
@@ -94,13 +96,14 @@ export function MobileHeader(p: Props) {
                 ["code", "Code", "code"],
               ] as const
             ).map(([id, label, icon]) => (
-              <DropdownMenuItem key={id} className={row} disabled={p.locked && p.mode !== id} onClick={() => p.onMode(id)}>
+              <DropdownMenuItem key={id} className={row} disabled={p.locked && p.mode !== id} onClick={() => p.onMode?.(id)}>
                 <Icon name={icon} className="text-icon-muted" />
                 <span className="flex-1">{label}</span>
                 {p.mode === id && <Icon name="check" className="text-foreground" />}
               </DropdownMenuItem>
             ))}
           </DropdownMenuGroup>
+          )}
           {p.panels.length > 0 && (
             <>
               <DropdownMenuSeparator />

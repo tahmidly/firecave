@@ -41,6 +41,9 @@ export function PreferencesPage({ settings, onChange }: { settings: Settings; on
             <Row searchId="permission-mode" title="Permission mode" description="How Claude asks before changing your project">
               <Select label="Permission mode" value={mode} options={PERMISSION_MODES.map((m) => ({ id: m.id, label: m.label }))} onChange={(v) => onChange("permissionMode", v)} />
             </Row>
+            <Row searchId="chat-mode" title="Chat mode" description="Show a separate Chat mode for plain conversations, next to Code. Off: Firecave is coding only">
+              <Switch aria-label="Chat mode" checked={settings.chatEnabled === "1"} onCheckedChange={(v) => onChange("chatEnabled", v ? "1" : "0")} />
+            </Row>
             <Row searchId="auto-accept" title="Auto-accept permissions" description="Let Claude edit files without asking. Commands still ask for approval">
               <Switch aria-label="Auto-accept permissions" checked={mode === "acceptEdits"} onCheckedChange={(v) => onChange("permissionMode", v ? "acceptEdits" : "default")} />
             </Row>

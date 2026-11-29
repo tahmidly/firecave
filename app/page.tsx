@@ -177,7 +177,20 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
 
   const api = typeof window !== "undefined" ? getApi() : undefined;
   const conv = list.find((c) => c.id === activeId) ?? null;
-  const mode: AppMode = home && homeMode ? homeMode : (conv?.mode ?? "code");
+  /** Chat mode is opt-in (Settings → Preferences); off by default, Firecave is coding only. */
+  const chatEnabled = settings.chatEnabled === "1";
+  const mode: AppMode = !chatEnabled ? "code" : home && homeMode ? homeMode : (conv?.mode ?? "code");
+
+  // Chat mode turned off while a Chat session is showing: go to an open Code tab, or Code's Home.
+  useEffect(() => {
+    if (chatEnabled || !loaded || !started.current || home || (conv?.mode ?? "code") !== "chat") return;
+    const codeTab = [...openTabs].reverse().find((id) => list.some((c) => c.id === id && (c.mode ?? "code") === "code"));
+    if (codeTab) setActiveId(codeTab);
+    else {
+      setHomeMode("code");
+      setHome(true);
+    }
+  }, [chatEnabled, conv?.mode, home, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     api?.getStatus().then(setStatus);
@@ -570,7 +583,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
       permission={settings.permissionMode || "acceptEdits"}
       onPermission={(v) => onSetting("permissionMode", v)}
       mode={mode}
-      onMode={switchMode}
+      onMode={chatEnabled ? switchMode : undefined}
       effort={conv.effort ?? "default"}
       onEffort={(e) => update(conv.id, (c) => ({ ...c, effort: e as Effort }))}
     />
@@ -684,7 +697,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
                 locked={running}
                 onMenu={() => setDrawer(true)}
                 onNew={newSession}
-                onMode={switchMode}
+                onMode={chatEnabled ? switchMode : undefined}
                 onPanel={(k: MobilePanelKind) => {
                   setPanelRequest({ kind: k, n: Date.now() });
                   setSheet(true);
@@ -804,7 +817,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
           nativeControls={!!api?.setWindowTheme}
           platform={api?.platform}
           mode={mode}
-          onMode={switchMode}
+          onMode={chatEnabled ? switchMode : undefined}
         />
 
         <div className="flex min-h-0 flex-1 gap-2 p-2 md:pt-0">
