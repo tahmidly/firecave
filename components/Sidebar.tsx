@@ -52,7 +52,7 @@ function NavRow({ icon, label, onClick, current, trailing, tall }: { icon: React
       aria-current={current ? "page" : undefined}
       className={cn(
         "oc-row group flex w-full shrink-0 items-center gap-2.5 rounded-[6px] px-2 text-left leading-4 outline-none hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
-        tall ? "h-10 gap-3 text-[14px]" : "h-8 text-[13px]",
+        tall ? "h-10 gap-3 text-[14px]" : "h-9 gap-3 text-[14px]",
         current ? "text-foreground" : "text-muted-foreground",
       )}
     >
@@ -67,7 +67,7 @@ const icon = (name: IconName) => <Icon name={name} className="shrink-0" />;
 
 /** Small muted section label ("Starred", "Recents"). */
 function SectionLabel({ children, mobile }: { children: React.ReactNode; mobile?: boolean }) {
-  return <div className={cn("flex shrink-0 items-center px-2 text-[12px] leading-4 text-faint", mobile ? "h-8" : "h-7")}>{children}</div>;
+  return <div className={cn("flex shrink-0 items-center px-2.5 text-[13px] leading-4 text-faint", mobile ? "h-8" : "h-8")}>{children}</div>;
 }
 
 export function Sidebar({
@@ -225,7 +225,7 @@ export function Sidebar({
           onKeyDown={(e) => e.key === "Enter" && !busy && onSelect(c.id)}
           className={cn(
             "oc-row group relative flex w-full shrink-0 cursor-default items-center gap-2 rounded-[6px] px-2 leading-4 outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
-            mobile ? "h-10 text-[14px]" : "h-8 text-[13px]",
+            mobile ? "h-10 text-[14px]" : "h-9 text-[14px]",
             active || isSelected ? "text-foreground" : "text-muted-foreground hover:text-foreground",
           )}
           title={project ? `${c.title}\n${c.cwd}` : c.title}
@@ -282,9 +282,9 @@ export function Sidebar({
       )}
     >
       {/* Header: brand on the left, hide-sidebar toggle (phones: close) on the right. */}
-      <div className={cn("mb-1 flex shrink-0 items-center gap-2 pl-1.5", mobile ? "h-12" : "h-10")}>
+      <div className={cn("mb-2 flex shrink-0 items-center gap-2.5 pl-2", mobile ? "h-12" : "h-11")}>
         <Logo className="size-5 rounded-[5px]" />
-        <span className={cn("font-medium tracking-[-0.16px]", mobile ? "text-[15px]" : "text-[13px]")}>Firecave</span>
+        <span className={cn("font-medium tracking-[-0.16px]", mobile ? "text-[15px]" : "text-[14px]")}>Firecave</span>
         {mobile ? (
           <IconButton onClick={onCollapse} aria-label="Close sessions" className="ml-auto size-10">
             <Icon name="close" size={20} />
@@ -298,7 +298,7 @@ export function Sidebar({
         )}
       </div>
 
-      <nav aria-label="Main" className="flex shrink-0 flex-col gap-px">
+      <nav aria-label="Main" className="flex shrink-0 flex-col gap-0.5">
         <NavRow tall={mobile} icon={icon("new-session")} label="New session" onClick={() => !busy && onNew()} />
         {searching ? (
           <div className={cn("flex items-center gap-2.5 rounded-[6px] bg-background px-2 shadow-input", mobile ? "h-10" : "h-8")}>
@@ -329,15 +329,15 @@ export function Sidebar({
         {onProjects && <NavRow tall={mobile} icon={icon("folder")} label="Projects" current={projectsOpen} onClick={onProjects} />}
       </nav>
 
-      <div aria-label="Sessions" role="navigation" className="no-scrollbar mt-4 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pb-2.5">
+      <div aria-label="Sessions" role="navigation" className="no-scrollbar mt-5 flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto pb-2.5">
         {starred.length > 0 && (
-          <div role="group" aria-label="Starred" className="flex shrink-0 flex-col gap-px">
+          <div role="group" aria-label="Starred" className="flex shrink-0 flex-col gap-0.5">
             <SectionLabel mobile={mobile}>Starred</SectionLabel>
             {starred.map(row)}
           </div>
         )}
         {plainRecents ? (
-          <div role="group" aria-label="Recents" className="flex shrink-0 flex-col gap-px">
+          <div role="group" aria-label="Recents" className="flex shrink-0 flex-col gap-0.5">
             <SectionLabel mobile={mobile}>Recents</SectionLabel>
             {recents.map(row)}
           </div>
@@ -347,8 +347,8 @@ export function Sidebar({
             const isCollapsed = collapsed.has(dir) && !q;
             const anyRunning = items.some((c) => busyIds.includes(c.id));
             return (
-              <div key={dir || "-"} role="group" aria-label={name} className="flex shrink-0 flex-col gap-px">
-                <div className={cn("group/fh flex shrink-0 items-center gap-1 pr-1", mobile ? "h-8" : "h-7")}>
+              <div key={dir || "-"} role="group" aria-label={name} className="flex shrink-0 flex-col gap-0.5">
+                <div className={cn("group/fh flex shrink-0 items-center gap-1 pr-1", mobile ? "h-8" : "h-8")}>
                   <button
                     type="button"
                     title={dir || undefined}
@@ -361,7 +361,7 @@ export function Sidebar({
                         return n;
                       })
                     }
-                    className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-[6px] px-2 text-left text-[12px] leading-4 text-faint outline-none hover:text-muted-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                    className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-[6px] px-2.5 text-left text-[13px] leading-4 text-faint outline-none hover:text-muted-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
                   >
                     <Icon name={dir ? "folder" : "comment"} size={13} className="shrink-0" />
                     <span className="min-w-0 truncate">{name}</span>

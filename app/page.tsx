@@ -17,7 +17,10 @@ import { Wordmark } from "@/components/Wordmark";
 import { ProjectPicker } from "@/components/ProjectPicker";
 import { NewProjectDialog } from "@/components/NewProjectDialog";
 import { ProjectsPage, type ProjectSummary } from "@/components/ProjectsPage";
-import { HomePage } from "@/components/HomePage";
+import { HomePage, exportSession } from "@/components/HomePage";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Btn } from "@/components/settings-ui";
 import { ResizeHandle, usePaneWidth } from "@/components/ResizeHandle";
 import { Composer } from "@/components/chat/Composer";
 import { Message } from "@/components/chat/Message";
@@ -102,6 +105,9 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   const [home, setHome] = useState(false);
   /** Which mode Home is showing (Home can show a mode that has no open session yet). */
   const [homeMode, setHomeMode] = useState<AppMode | null>(null);
+  /** Session header ⋯ menu: inline rename and delete confirmation. */
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   /** Any navigation (settings, a session, a new session) also leaves the Projects page. */
   const setShowSettings = (v: SettingsPageId | null) => {
     setShowProjects(false);
@@ -795,6 +801,32 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
     <TooltipProvider delay={300}>
       <div className="flex h-screen flex-col overflow-hidden bg-deep text-foreground">
         {newProjectDialog}
+        <Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>
+          <DialogContent className="sm:max-w-[400px]">
+            <DialogHeader>
+              <DialogTitle>Delete session?</DialogTitle>
+              <DialogDescription>
+                &ldquo;<bdi>{conv.title}</bdi>&rdquo; and its messages will be deleted. This can&apos;t be undone.
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Btn variant="ghost" onClick={() => setConfirmDelete(false)}>
+                Cancel
+              </Btn>
+              <Btn
+                variant="danger"
+                onClick={() => {
+                  setConfirmDelete(false);
+                  if (tabs.filter((c) => c.id !== conv.id).length === 0) quietPick.current = true; // land on Home
+                  closeTab(conv.id);
+                  remove(conv.id);
+                }}
+              >
+                Delete
+              </Btn>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
         <TitleBar
           tabs={tabs}
           activeId={home ? null : activeId}
@@ -900,10 +932,45 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
                     {project ? <ProjectAvatar name={project} /> : <EmptyAvatar />}
                     <span className="shrink-0 text-muted-foreground">{project ?? (mode === "chat" ? "Chat" : "No project")}</span>
                     <span className="text-faint">/</span>
-                    <span className="truncate font-medium text-foreground" dir="auto">{empty ? "New session" : conv.title}</span>
-                    <IconButton size="normal" onClick={() => setSidebar(true)} aria-label="Session options">
-                      <Icon name="outline-dots" />
-                    </IconButton>
+                    {renaming !== null ? (
+                      <input
+                        autoFocus
+                        aria-label="Session name"
+                        value={renaming}
+                        onChange={(e) => setRenaming(e.target.value)}
+                        onFocus={(e) => e.currentTarget.select()}
+                        onBlur={() => {
+                          const t = renaming.trim();
+                          if (t && t !== conv.title) update(conv.id, (c) => ({ ...c, title: t }), false);
+                          setRenaming(null);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") e.currentTarget.blur();
+                          if (e.key === "Escape") setRenaming(null);
+                        }}
+                        className="touch-input h-7 min-w-0 w-64 rounded-[4px] bg-background px-2 text-[13px] font-medium text-foreground shadow-input outline-none"
+                      />
+                    ) : (
+                      <span className="truncate font-medium text-foreground" dir="auto">{empty ? "New session" : conv.title}</span>
+                    )}
+                    {!empty && (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          aria-label="Session options"
+                          className="inline-flex size-7 shrink-0 items-center justify-center rounded-[6px] text-icon-muted outline-none hover:bg-accent hover:text-icon data-[popup-open]:bg-pressed data-[popup-open]:text-icon focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                        >
+                          <Icon name="outline-dots" />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="start" className="min-w-40">
+                          <DropdownMenuItem onClick={() => setRenaming(conv.title)}>Rename</DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => exportSession(conv)}>Export…</DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem variant="destructive" disabled={running} onClick={() => setConfirmDelete(true)}>
+                            Delete…
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
                   </div>
                   <div className="ml-auto flex items-center gap-1">
                     {!ready && status != null && <span className="mr-2 text-[13px] text-destructive">{status.installed ? "Not signed in" : "Claude Code not found"}</span>}

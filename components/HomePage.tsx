@@ -38,7 +38,7 @@ interface Props {
 }
 
 /** Save a session as Markdown (Export…). */
-function exportSession(c: Conversation) {
+export function exportSession(c: Conversation) {
   const lines = [`# ${c.title || "Untitled"}`, ""];
   if (c.cwd) lines.push(`Project: ${c.cwd}`, "");
   for (const m of c.messages) {

@@ -8,8 +8,9 @@ import { Icon, type IconName } from "@/components/Icon";
 import { Keybind } from "@/components/shell/Hint";
 import { IconButton } from "@/components/shell/IconButton";
 import { cn } from "@/lib/utils";
+import { BrowserView } from "@/components/BrowserView";
 
-export type PanelTab = "files" | "changes" | "activity" | "context";
+export type PanelTab = "files" | "changes" | "activity" | "context" | "browser";
 type Tab = PanelTab;
 
 const EDIT_TOOLS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
@@ -142,7 +143,8 @@ export function RightPanel({
   const kinds: Record<Tab, { label: string; icon: IconName; keys: string }> = {
     changes: { label: changes.length ? `Review (${changes.length})` : "Review", icon: "review", keys: "R" },
     activity: { label: "Terminal", icon: "terminal", keys: "T" },
-    files: { label: "Open file", icon: "open-file", keys: "P" },
+    browser: { label: "Browser", icon: "globe", keys: "B" },
+    files: { label: "Open file", icon: "folder", keys: "P" },
     context: { label: "Context", icon: "status", keys: "C" },
   };
 
@@ -178,6 +180,7 @@ export function RightPanel({
       if (k === "r") openKind("changes");
       else if (k === "t") openKind("activity");
       else if (k === "p") openKind("files");
+      else if (k === "b") openKind("browser");
       else if (k === "c") openKind("context");
       else return;
       e.preventDefault();
@@ -186,11 +189,15 @@ export function RightPanel({
     return () => window.removeEventListener("keydown", onKey);
   }, [openKind]);
 
+  // Closing the last tab closes the panel (opencode); it reopens with a fresh New tab.
   const close = (i: number) => {
-    setTabs((t) => {
-      const next = t.filter((_, j) => j !== i);
-      return next.length ? next : ["new"];
-    });
+    if (tabs.length <= 1) {
+      setTabs(["new"]);
+      setCurrent(0);
+      onClose();
+      return;
+    }
+    setTabs((t) => t.filter((_, j) => j !== i));
     setCurrent((c) => Math.max(0, c >= i ? c - 1 : c));
   };
 
@@ -200,7 +207,7 @@ export function RightPanel({
       style={mobile ? undefined : { width }}
       className={mobile ? "flex min-h-0 w-full flex-1 flex-col overflow-hidden" : "hidden shrink-0 flex-col overflow-hidden rounded-[10px] bg-background shadow-raised lg:flex"}
     >
-      <div data-drawer-handle={mobile || undefined} className={cn("flex shrink-0 items-center gap-1.5 border-b border-border-muted", mobile ? "h-12 pr-1 pl-2" : "h-10 px-2")}>
+      <div data-drawer-handle={mobile || undefined} className={cn("flex shrink-0 items-center gap-1.5 border-b border-border-muted", mobile ? "h-12 pr-1 pl-2" : "h-11 px-2")}>
         <div className={cn("flex items-center gap-1.5", mobile && "no-scrollbar min-w-0 flex-1 overflow-x-auto")}>
         {tabs.map((k, i) => (
           <div
@@ -257,21 +264,43 @@ export function RightPanel({
         )}
       </div>
       {tab === "new" && (
-        <div className="flex flex-col gap-2 p-4 pt-8">
-          {(mobile ? (["changes", "activity", "files", "context"] as Tab[]) : (["changes", "activity", "files"] as Tab[])).map((k) => (
-            <button
-              key={k}
-              onClick={() => openKind(k)}
-              className={cn(mobile ? "h-11 text-[14px]" : "h-9 text-[13px]", "flex w-full items-center gap-2 rounded-[6px] bg-btn-neutral px-3 font-medium text-foreground shadow-btn outline-none hover:[background-image:linear-gradient(var(--accent),var(--accent))] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:[background-image:linear-gradient(var(--pressed),var(--pressed))]")}
-            >
-              <Icon name={kinds[k].icon} className="text-icon-muted" />
-              <span className="flex-1 text-left">{kinds[k].label}</span>
-              {!mobile && <Keybind keys={["Ctrl", "Alt", kinds[k].keys]} />}
-            </button>
-          ))}
+        // opencode's new-tab launcher (side-region.tsx LauncherRow): 41px rows, hairline border, layer-01 fill.
+        <div className="min-h-0 flex-1 overflow-y-auto px-6">
+          <div className="mx-auto flex max-w-[560px] flex-col gap-3 pt-12 pb-10">
+            {(["changes", "browser", "activity", "files", ...(mobile ? ["context"] : [])] as Tab[]).map((k) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => openKind(k)}
+                className={cn(
+                  "flex w-full items-center justify-between gap-4 rounded-[8px] border-[0.5px] border-border bg-layer-1 px-3.5 text-start outline-none transition-colors hover:bg-layer-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                  mobile ? "h-12" : "h-[41px]",
+                )}
+              >
+                <span className="flex min-w-0 items-center gap-2 text-[13px] font-[440] leading-4 tracking-[-0.04px]">
+                  <Icon name={kinds[k].icon} className="text-icon-muted" />
+                  <span className="shrink-0 text-foreground">{kinds[k].label}</span>
+                </span>
+                {!mobile && (
+                  <span className="inline-flex shrink-0 items-center gap-0.5 tabular-nums">
+                    {["Ctrl", "Alt", kinds[k].keys].map((key) => (
+                      <span key={key} className="flex h-3.5 min-w-3.5 items-center justify-center rounded-[2px] bg-layer-3 px-1 text-[10px] font-medium leading-none tracking-[0.02em] text-muted-foreground uppercase">
+                        {key}
+                      </span>
+                    ))}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
         </div>
       )}
-      <div className={cn("min-h-0 flex-1 overflow-y-auto p-2", mobile && "overscroll-contain")}>
+      {tab === "browser" && (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <BrowserView mobile={mobile} />
+        </div>
+      )}
+      <div className={cn("min-h-0 flex-1 overflow-y-auto p-2", mobile && "overscroll-contain", (tab === "new" || tab === "browser") && "hidden")}>
         {tab === "context" && <ContextView conv={conv} />}
         {tab === "files" &&
           (conv.cwd ? (
