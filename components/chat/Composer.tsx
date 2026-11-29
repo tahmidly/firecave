@@ -82,7 +82,7 @@ interface Props {
   /** Rendered in the toolbar just before the send button (usage gauge). */
   extra?: React.ReactNode;
   /** Plan usage window (Claude Code's 5-hour limit), shown as a small ring + percentage left of send/stop. */
-  limit?: { pct: number; label: string; resets: string } | null;
+  limit?: Limit | null;
 }
 
 /** opencode's composer placeholder copy. */
@@ -117,30 +117,65 @@ function TipChip({ tip, children }: { tip: ReactNode; children: ReactNode }) {
   );
 }
 
-/** The plan-limit readout: a 14px ring with the used share drawn, then "{pct}%" in 12px muted tabular figures. */
-function LimitReadout({ limit, className }: { limit: { pct: number; label: string; resets: string }; className?: string }) {
+type LimitWindow = { label: string; pct: number; resets: string };
+type Limit = { pct: number; label: string; resets: string; windows?: LimitWindow[]; updated?: string };
+
+const toneText = (pct: number) => (pct >= 90 ? "text-destructive" : pct >= 70 ? "text-warning" : undefined);
+const toneBar = (pct: number) => (pct >= 90 ? "bg-destructive" : pct >= 70 ? "bg-warning" : "bg-primary");
+
+/**
+ * The plan-limit readout: a 14px ring with the 5-hour share drawn, then "{pct}%". Click it for a card with every
+ * window (5-hour and weekly), each with a bar in Firecave's accent and when it resets.
+ */
+function LimitReadout({ limit, className }: { limit: Limit; className?: string }) {
   const pct = Math.max(0, Math.min(100, Math.round(limit.pct)));
   const r = 5.5;
   const c = 2 * Math.PI * r;
-  const tone = pct >= 90 ? "text-destructive" : pct >= 70 ? "text-warning" : "text-icon";
+  const windows = limit.windows?.length ? limit.windows : [{ label: limit.label || "5-hour limit", pct: limit.pct, resets: limit.resets }];
   return (
-    <TipChip tip={`5-hour limit · ${pct}% used${limit.resets ? ` · ${limit.resets}` : ""}`}>
-      <TooltipTrigger
-        render={
-          <span
-            tabIndex={0}
-            aria-label={`${limit.label || "5-hour limit"}: ${pct}% used`}
-            className={cn("inline-flex h-7 shrink-0 items-center gap-1 rounded-[6px] px-1 text-[12px] leading-4 text-muted-foreground tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring", className)}
-          />
-        }
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label={`Plan usage: ${limit.label || "5-hour limit"} ${pct}% used`}
+        className={cn(
+          "inline-flex h-7 shrink-0 items-center gap-1 rounded-[6px] px-1.5 text-[12px] leading-4 text-muted-foreground tabular-nums outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-accent data-[popup-open]:text-foreground",
+          className,
+        )}
       >
         <svg viewBox="0 0 14 14" className="size-3.5 shrink-0 -rotate-90" aria-hidden>
           <circle cx="7" cy="7" r={r} fill="none" stroke="var(--border-strong)" strokeWidth="1.5" />
-          {pct > 0 && <circle cx="7" cy="7" r={r} fill="none" stroke="currentColor" className={tone} strokeWidth="1.5" strokeDasharray={`${(pct / 100) * c} ${c}`} strokeLinecap="round" />}
+          {pct > 0 && (
+            <circle cx="7" cy="7" r={r} fill="none" stroke="currentColor" className={toneText(pct) ?? "text-primary"} strokeWidth="1.5" strokeDasharray={`${(pct / 100) * c} ${c}`} strokeLinecap="round" />
+          )}
         </svg>
-        <span className={pct >= 90 ? "text-destructive" : pct >= 70 ? "text-warning" : undefined}>{pct}%</span>
-      </TooltipTrigger>
-    </TipChip>
+        <span className={toneText(pct)}>{pct}%</span>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" side="top" sideOffset={8} className="w-72 p-0">
+        <div className="flex flex-col gap-3.5 p-3.5">
+          <div className="flex items-center gap-2">
+            <span className="flex size-6 items-center justify-center rounded-[6px] bg-primary/12 text-primary">
+              <Icon name="status" size={14} />
+            </span>
+            <span className="text-[13px] font-[530] text-foreground">Plan usage</span>
+          </div>
+          {windows.map((w) => {
+            const v = Math.max(0, Math.min(100, Math.round(w.pct)));
+            return (
+              <div key={w.label} className="flex flex-col gap-1.5">
+                <div className="flex items-baseline justify-between gap-2 text-[13px] leading-5">
+                  <span className="font-[530] text-foreground">{w.label}</span>
+                  <span className={cn("tabular-nums text-muted-foreground", toneText(v))}>{v}%</span>
+                </div>
+                <div className="h-1.5 overflow-hidden rounded-full bg-layer-3">
+                  <div className={cn("h-full rounded-full transition-[width]", toneBar(v))} style={{ width: `${v}%` }} />
+                </div>
+                {w.resets && <span className="text-[12px] leading-4 text-faint">{w.resets}</span>}
+              </div>
+            );
+          })}
+        </div>
+        {limit.updated && <div className="border-t border-border-muted px-3.5 py-2 text-[11px] leading-4 text-faint">Updated {limit.updated} · from your Claude plan</div>}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

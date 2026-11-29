@@ -596,13 +596,31 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
 
   /** The 5-hour plan window from the last run, shown next to the send button. */
   const fiveHour = (() => {
-    const w = limits?.windows?.five_hour;
+    const all = limits?.windows;
+    const w = all?.five_hour;
     if (!w || typeof w.utilization !== "number") return null;
-    const ms = (w.resetsAt ?? 0) * 1000 - Date.now();
-    if (w.resetsAt && ms <= 0) return null; // window already reset: stale
-    const h = Math.floor(ms / 3_600_000);
-    const m = Math.round((ms % 3_600_000) / 60_000);
-    return { pct: w.utilization * 100, label: "5-hour limit", resets: w.resetsAt ? `resets in ${h ? `${h}h ` : ""}${m}m` : "" };
+    const resetText = (sec?: number) => {
+      if (!sec) return "";
+      const ms = sec * 1000 - Date.now();
+      if (ms <= 0) return "Resets now";
+      const h = Math.floor(ms / 3_600_000);
+      const m = Math.round((ms % 3_600_000) / 60_000);
+      if (h >= 24) return `Resets ${new Date(sec * 1000).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}`;
+      return `Resets in ${h ? `${h}h ` : ""}${m}m`;
+    };
+    // A window that has already reset starts again from 0.
+    const used = (x?: { utilization?: number; resetsAt?: number }) => (x?.resetsAt && x.resetsAt * 1000 < Date.now() ? 0 : (x?.utilization ?? 0) * 100);
+    const LABEL: Record<string, string> = { five_hour: "5-hour limit", seven_day: "Weekly limit", seven_day_opus: "Weekly · Opus", seven_day_sonnet: "Weekly · Sonnet" };
+    const windows = Object.entries(all ?? {})
+      .sort(([a], [b]) => (a === "five_hour" ? -1 : b === "five_hour" ? 1 : a.localeCompare(b)))
+      .map(([k, x]) => ({ label: LABEL[k] ?? k.replace(/_/g, " "), pct: used(x), resets: resetText(x.resetsAt) }));
+    return {
+      pct: used(w),
+      label: "5-hour limit",
+      resets: resetText(w.resetsAt),
+      windows,
+      updated: limits ? new Date(limits.at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : undefined,
+    };
   })();
 
   const composer = (
