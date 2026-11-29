@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { Switch } from "@/components/ui/switch";
 import { useIsMobile, useIsTouch } from "@/lib/use-mobile";
 import { BottomSheet, SheetOption, SheetSection } from "./BottomSheet";
 import "./chat.css";
@@ -389,13 +390,13 @@ export function Composer(p: Props) {
                       <Chevron />
                     </TooltipTrigger>
                   </TipChip>
-                  <DropdownMenuContent align="start" side="top" sideOffset={8} className="w-64">
+                  <DropdownMenuContent align="start" side="top" sideOffset={8} className="w-60">
                     <DropdownMenuGroup>
-                      <DropdownMenuLabel>Parallel agents</DropdownMenuLabel>
+                      <DropdownMenuLabel>Agents per prompt</DropdownMenuLabel>
                       <DropdownMenuRadioGroup value={String(p.agents ?? 1)} onValueChange={(v) => p.onAgents?.(Number(v))}>
                         {AGENT_COUNTS.map((n) => (
-                          <DropdownMenuRadioItem key={n} value={String(n)}>
-                            <Option label={n === 1 ? "1 agent" : `${n} agents`} hint={n === 1 ? "One session" : `${n} sessions work on the same prompt at once`} />
+                          <DropdownMenuRadioItem key={n} value={String(n)} closeOnClick>
+                            {n === 1 ? "1 agent" : `${n} agents`}
                           </DropdownMenuRadioItem>
                         ))}
                       </DropdownMenuRadioGroup>
@@ -403,9 +404,12 @@ export function Composer(p: Props) {
                     {p.onWorktrees && p.mode === "code" && (
                       <>
                         <DropdownMenuSeparator />
-                        <DropdownMenuItem closeOnClick={false} onClick={() => p.onWorktrees?.(!p.worktrees)}>
-                          <Icon name={p.worktrees ? "check" : "outline-worktree"} className="text-icon-muted" />
-                          <Option label="Separate git worktrees" hint="Each extra agent gets its own copy and branch" />
+                        <DropdownMenuItem closeOnClick={false} onClick={() => p.onWorktrees?.(!p.worktrees)} className="items-start gap-3 py-2">
+                          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                            <span>Separate worktrees</span>
+                            <span className="text-[12px] leading-4 text-faint">Each extra agent works on its own branch</span>
+                          </span>
+                          <Switch aria-label="Separate worktrees" checked={!!p.worktrees} className="pointer-events-none mt-0.5" />
                         </DropdownMenuItem>
                       </>
                     )}
