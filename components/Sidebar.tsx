@@ -6,7 +6,6 @@ import type { Conversation } from "@/shared/types";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Icon, type IconName } from "@/components/Icon";
 import { Logo } from "@/components/Logo";
-import { RemoteQuickToggle } from "@/components/RemoteSection";
 import { ContextMenu } from "@/components/shell/ContextMenu";
 import { Hint } from "@/components/shell/Hint";
 import { IconButton } from "@/components/shell/IconButton";
@@ -454,9 +453,6 @@ export function Sidebar({
         )
       )}
 
-      <div className="shrink-0">
-        <RemoteQuickToggle onSettings={onPairing ?? onSettings} />
-      </div>
       <div className="mt-0.5 flex shrink-0 items-center gap-0.5 border-t border-border-muted pt-2">
         <div className="min-w-0 flex-1">
           <NavRow tall={mobile} icon={icon("settings-gear")} label="Settings" onClick={onSettings} />
