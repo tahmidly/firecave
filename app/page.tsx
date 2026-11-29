@@ -17,6 +17,7 @@ import { Wordmark } from "@/components/Wordmark";
 import { ProjectPicker } from "@/components/ProjectPicker";
 import { NewProjectDialog } from "@/components/NewProjectDialog";
 import { ProjectsPage, type ProjectSummary } from "@/components/ProjectsPage";
+import { HomePage } from "@/components/HomePage";
 import { ResizeHandle, usePaneWidth } from "@/components/ResizeHandle";
 import { Composer } from "@/components/chat/Composer";
 import { Message } from "@/components/chat/Message";
@@ -81,6 +82,8 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   const [showSettings, setShowSettingsRaw] = useState<SettingsPageId | null>(null);
   /** The Projects page (Code mode) is showing in place of the session. */
   const [showProjects, setShowProjects] = useState(false);
+  /** The Home (welcome) page: shown when every tab of this mode has been closed. */
+  const [home, setHome] = useState(false);
   /** Any navigation (settings, a session, a new session) also leaves the Projects page. */
   const setShowSettings = (v: SettingsPageId | null) => {
     setShowProjects(false);
@@ -279,6 +282,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
 
   useEffect(() => {
     if (!activeId) return;
+    setHome(false); // opening or creating a session leaves Home
     setOpenTabs((t) => (t.includes(activeId) ? t : [...t, activeId]));
   }, [activeId]);
 
@@ -413,7 +417,9 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   /** Point the session at a folder: an empty session takes it, otherwise a new session starts there. */
   function setFolder(f: string | null) {
     if (!conv || runId) return;
-    if (conv.messages.length === 0) update(conv.id, (c) => ({ ...c, cwd: f, mode: f ? "code" : c.mode }));
+    // From Home the current session is a closed tab: always start a fresh one so it opens as a tab.
+    if (home) create(f, conv.model, f ? "code" : mode);
+    else if (conv.messages.length === 0) update(conv.id, (c) => ({ ...c, cwd: f, mode: f ? "code" : c.mode }));
     else create(f, conv.model); // a project change starts a new conversation (new Claude session)
   }
 
@@ -438,16 +444,27 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
     if (activeId && ids.includes(activeId)) setActiveId(keep);
   }
 
+  /** Close a tab. Closing the last one of this mode shows Home instead of opening a blank session. */
   function closeTab(id: string) {
-    const idx = openTabs.indexOf(id);
     const rest = openTabs.filter((t) => t !== id);
     setOpenTabs(rest);
-    if (id === activeId) {
-      const next = rest[Math.min(idx, rest.length - 1)];
-      if (next) setActiveId(next);
-      else create(mode === "code" ? settings.defaultDir || null : null, conv?.model ?? defaultModel, mode);
+    if (id !== activeId && !home) return;
+    const here = tabs.filter((c) => c.id !== id).map((c) => c.id);
+    const idx = Math.max(0, tabs.findIndex((c) => c.id === id));
+    const next = here[Math.min(idx, here.length - 1)];
+    if (next) setActiveId(next);
+    else {
+      setShowSettings(null);
+      setHome(true);
     }
   }
+
+  /** Select a session from a list (also leaves Home when it is the session that was already active). */
+  const openSession = (id: string) => {
+    setActiveId(id);
+    setShowSettings(null);
+    setHome(false);
+  };
 
   const composer = (
     <Composer
@@ -686,12 +703,11 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
         {newProjectDialog}
         <TitleBar
           tabs={tabs}
-          activeId={activeId}
+          activeId={home ? null : activeId}
           busyIds={busyIds}
           onSelect={(id) => {
             if (running) return;
-            setActiveId(id);
-            setShowSettings(null);
+            openSession(id);
           }}
           onClose={(id) => !running && closeTab(id)}
           onCloseTabs={(ids, keep) => !running && closeTabs(ids, keep)}
@@ -719,15 +735,12 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
               <Sidebar
                 {...sidebarProps}
                 list={list.filter((c) => (c.mode ?? "code") === mode)}
-                activeId={activeId}
+                activeId={home ? null : activeId}
                 busy={running}
                 busyIds={busyIds}
                 searchRequest={searchRequest}
                 theme={theme}
-                onSelect={(id) => {
-                  setActiveId(id);
-                  setShowSettings(null);
-                }}
+                onSelect={openSession}
                 onNew={() => {
                   create(mode === "code" ? settings.defaultDir || conv.cwd : null, conv.model, mode);
                   setShowSettings(null);
@@ -748,7 +761,21 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
             </div>
           )}
 
-          {showProjects && !showSettings ? (
+          {home && !showProjects && !showSettings ? (
+            <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-[10px] bg-background shadow-raised">
+              <HomePage
+                mode={mode}
+                sessions={list.filter((c) => (c.mode ?? "code") === mode)}
+                projects={projectSummaries}
+                busyIds={busyIds}
+                onOpenSession={openSession}
+                onNewSession={() => create(mode === "code" ? settings.defaultDir || null : null, conv.model, mode)}
+                onOpenProject={openInProject}
+                onNewProject={canCreate ? () => setNewProject(true) : undefined}
+                onOpenFolder={canCreate ? () => void pickFolder() : undefined}
+              />
+            </div>
+          ) : showProjects && !showSettings ? (
             <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-[10px] bg-background shadow-raised">{projectsPage}</div>
           ) : showSettings ? (
             <SettingsPage
