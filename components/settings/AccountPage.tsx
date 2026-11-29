@@ -157,9 +157,7 @@ function SignInSection({ cloud, onSignIn }: { cloud: CloudState; onSignIn: (p: P
       <List>
         <Row
           searchId="cloud-account"
-          align="start"
           title="Not signed in"
-          description="Sign in to keep your plugins and settings in sync on every computer where you use Firecave."
         >
           <div className="flex flex-wrap justify-end gap-1.5 max-md:w-full max-md:flex-col max-md:items-stretch max-md:gap-2">
             <SignInButtons cloud={cloud} onSignIn={onSignIn} />
