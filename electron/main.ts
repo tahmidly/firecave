@@ -227,6 +227,39 @@ function remoteInfo(): RemoteInfo {
   };
 }
 
+function defaultProjectParent(): string {
+  const d = getSettings().defaultDir;
+  if (d && path.isAbsolute(d) && existsSync(d)) return d;
+  return path.join(app.getPath("home"), "Projects");
+}
+
+const PROJECT_NAME_RE = /^[A-Za-z0-9][\w .-]{0,63}$/;
+const RESERVED_NAMES = /^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i;
+
+/** Make a new, empty project folder under `parent` and optionally run `git init` in it. */
+function createProject(opts: unknown): { path: string; gitError?: string } {
+  const { parent, name, git } = (opts ?? {}) as { parent?: unknown; name?: unknown; git?: unknown };
+  const n = typeof name === "string" ? name.trim() : "";
+  if (!PROJECT_NAME_RE.test(n) || /[. ]$/.test(n) || RESERVED_NAMES.test(n)) throw new Error("Name: letters, numbers, spaces, - . _ (max 64), not ending in a dot or space");
+  if (typeof parent !== "string" || !path.isAbsolute(parent)) throw new Error("Choose a location");
+  const parentDir = path.resolve(parent);
+  if (existsSync(parentDir) && !statSync(parentDir).isDirectory()) throw new Error("Location is not a folder");
+  const target = path.join(parentDir, n);
+  if (path.dirname(target) !== parentDir) throw new Error("Invalid name");
+  if (existsSync(target)) throw new Error(`${n} already exists in that location`);
+  mkdirSync(target, { recursive: true });
+  let gitError: string | undefined;
+  if (git === true) {
+    try {
+      execFileSync("git", ["init", "-q"], { cwd: target, windowsHide: true, timeout: 15_000, stdio: "ignore" });
+    } catch {
+      gitError = "Git isn't installed or failed, so the folder was created without a repository";
+    }
+  }
+  approveRoot(target);
+  return { path: target, gitError };
+}
+
 function pluginsState(): PluginsState {
   return { plugins: listPlugins(), isolate: getSettings().pluginsIsolate !== "0" };
 }
@@ -469,6 +502,14 @@ app.whenReady().then(async () => {
   ipcMain.handle("auth:githubStart", (_e, cfg) => githubStart(cfg));
   ipcMain.handle("auth:githubWait", (_e, cfg) => githubWait(cfg));
   ipcMain.handle("auth:cancel", () => cancelSignIn());
+  // Projects: desktop only (creating folders and opening Explorer are local actions).
+  ipcMain.handle("project:defaultParent", () => defaultProjectParent());
+  ipcMain.handle("project:create", (_e, opts: unknown) => createProject(opts));
+  ipcMain.handle("project:reveal", async (_e, dir: unknown) => {
+    if (typeof dir !== "string" || !path.isAbsolute(dir) || !existsSync(dir) || !statSync(dir).isDirectory()) throw new Error("Folder not found");
+    const err = await shell.openPath(dir);
+    if (err) throw new Error(err);
+  });
   ipcMain.handle("remote:get", () => remoteInfo());
   ipcMain.handle("remote:set", async (_e, cfg: RemoteConfig) => {
     if (!cfg || typeof cfg !== "object") throw new Error("Invalid remote settings");

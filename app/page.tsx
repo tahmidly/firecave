@@ -15,6 +15,7 @@ import { SettingsPage, type SettingsPageId } from "@/components/SettingsPage";
 import { TitleBar } from "@/components/TitleBar";
 import { Wordmark } from "@/components/Wordmark";
 import { ProjectPicker } from "@/components/ProjectPicker";
+import { NewProjectDialog } from "@/components/NewProjectDialog";
 import { ResizeHandle, usePaneWidth } from "@/components/ResizeHandle";
 import { Composer } from "@/components/chat/Composer";
 import { Message } from "@/components/chat/Message";
@@ -96,6 +97,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   const mobile = useIsMobile();
   /** Phones: the sessions drawer (left) and the side-panel sheet (bottom). Separate from the desktop pane state. */
   const [drawer, setDrawer] = useState(false);
+  const [newProject, setNewProject] = useState(false);
   const [sheet, setSheet] = useState(false);
   const { theme, setTheme, toggle: toggleTheme } = useTheme();
 
@@ -483,6 +485,35 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
     setShowSettings(null);
   };
 
+  /** Sidebar Projects section (Code mode). Folder pickers and project creation only exist on the desktop. */
+  const projectProps =
+    mode === "code"
+      ? {
+          projects: true,
+          onProjectSession: (dir: string) => {
+            if (running) return;
+            setFolder(dir);
+            setShowSettings(null);
+            setDrawer(false);
+          },
+          onNewProject: api?.projectCreate ? () => setNewProject(true) : undefined,
+          onOpenFolder: api?.projectCreate ? () => void pickFolder() : undefined,
+          onRevealProject: api?.projectReveal ? (dir: string) => void api.projectReveal!(dir).catch((e: unknown) => setLog((l) => [...l, String(e)])) : undefined,
+        }
+      : {};
+
+  const newProjectDialog = (
+    <NewProjectDialog
+      open={newProject}
+      onOpenChange={setNewProject}
+      onCreated={(dir, note) => {
+        setFolder(dir);
+        setShowSettings(null);
+        if (note) setLog((l) => [...l, note]);
+      }}
+    />
+  );
+
   if (mobile) {
     const closeDrawer = () => setDrawer(false);
     const notReady = !ready && status != null ? (status.installed ? "Not signed in" : "Claude Code not found") : null;
@@ -560,9 +591,11 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
             </>
           )}
 
+          {newProjectDialog}
           <MobileDrawer side="left" open={drawer} onOpenChange={setDrawer} label="Sessions">
             <Sidebar
               mobile
+              {...projectProps}
               list={list.filter((c) => (c.mode ?? "code") === mode)}
               activeId={activeId}
               busy={running}
@@ -610,6 +643,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   return (
     <TooltipProvider delay={300}>
       <div className="flex h-screen flex-col overflow-hidden bg-deep text-foreground">
+        {newProjectDialog}
         <TitleBar
           tabs={tabs}
           activeId={activeId}
@@ -643,6 +677,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
           {sidebar && (
             <div className="fixed inset-0 z-40 flex bg-deep md:static md:z-auto md:-mb-2 md:-ml-2 md:bg-transparent">
               <Sidebar
+                {...projectProps}
                 list={list.filter((c) => (c.mode ?? "code") === mode)}
                 activeId={activeId}
                 busy={running}

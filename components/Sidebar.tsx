@@ -33,7 +33,19 @@ interface Props {
   searchRequest?: number;
   /** Phone layout: fills the left drawer, 40px rows, a close button instead of the collapse toggle, no hover-only controls. */
   mobile?: boolean;
+  /** Code mode: show the Projects section. */
+  projects?: boolean;
+  /** Start a new session in this project folder. */
+  onProjectSession?: (dir: string) => void;
+  /** Desktop only: open the New project dialog. */
+  onNewProject?: () => void;
+  /** Pick an existing folder and start a session there. */
+  onOpenFolder?: () => void;
+  /** Desktop only: show the folder in Explorer / Finder. */
+  onRevealProject?: (dir: string) => void;
 }
+
+const PROJECTS_SHOWN = 5;
 
 const DAY = 86_400_000;
 
@@ -68,8 +80,34 @@ function ActionRow({ icon, label, onClick, current, trailing, tall }: { icon: Re
 
 const icon = (name: IconName) => <Icon name={name} className="shrink-0" />;
 
-export function Sidebar({ list, activeId, busy, theme, onSelect, onNew, onDelete, onCollapse, onSettings, onPlugins, onPairing, onToggleTheme, width = 264, busyIds = [], searchRequest, mobile = false }: Props) {
+export function Sidebar({
+  list,
+  activeId,
+  busy,
+  theme,
+  onSelect,
+  onNew,
+  onDelete,
+  onCollapse,
+  onSettings,
+  onPlugins,
+  onPairing,
+  onToggleTheme,
+  width = 264,
+  busyIds = [],
+  searchRequest,
+  mobile = false,
+  projects: showProjects = false,
+  onProjectSession,
+  onNewProject,
+  onOpenFolder,
+  onRevealProject,
+}: Props) {
   const [q, setQ] = useState("");
+  /** Sessions list narrowed to one project folder (click a project to toggle). */
+  const [projectFilter, setProjectFilter] = useState<string | null>(null);
+  const [projectsOpen, setProjectsOpen] = useState(true);
+  const [allProjects, setAllProjects] = useState(false);
   const [searching, setSearching] = useState(false);
   /** Multi-select: Ctrl/Cmd+click toggles, Shift+click selects a range, the checkbox toggles too. */
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -108,6 +146,7 @@ export function Sidebar({ list, activeId, busy, theme, onSelect, onNew, onDelete
       .sort((a, b) => b.updatedAt - a.updatedAt)
       // A session only shows up once something has been sent in it.
       .filter((c) => c.messages.length > 0)
+      .filter((c) => !projectFilter || c.cwd === projectFilter)
       .filter((c) => !s || c.title.toLowerCase().includes(s) || c.messages.some((m) => m.text.toLowerCase().includes(s)));
     const map = new Map<string, Conversation[]>();
     for (const c of filtered) {
@@ -115,7 +154,26 @@ export function Sidebar({ list, activeId, busy, theme, onSelect, onNew, onDelete
       map.set(g, [...(map.get(g) ?? []), c]);
     }
     return [...map.entries()];
-  }, [list, q]);
+  }, [list, q, projectFilter]);
+
+  /** Project folders from earlier sessions, most recently used first. */
+  const projectList = useMemo(() => {
+    const m = new Map<string, { dir: string; last: number; count: number; running: boolean }>();
+    for (const c of list) {
+      if (!c.cwd) continue;
+      const p = m.get(c.cwd) ?? { dir: c.cwd, last: 0, count: 0, running: false };
+      p.last = Math.max(p.last, c.updatedAt);
+      if (c.messages.length > 0) p.count++;
+      if (busyIds.includes(c.id)) p.running = true;
+      m.set(c.cwd, p);
+    }
+    return [...m.values()].sort((a, b) => b.last - a.last);
+  }, [list, busyIds]);
+
+  // Drop a filter whose project has no sessions any more.
+  useEffect(() => {
+    if (projectFilter && !projectList.some((p) => p.dir === projectFilter)) setProjectFilter(null);
+  }, [projectFilter, projectList]);
 
   const ordered = groups.flatMap(([, items]) => items);
   const emptyIds = list.filter((c) => c.messages.length === 0 && c.id !== activeId).map((c) => c.id);
@@ -207,6 +265,164 @@ export function Sidebar({ list, activeId, busy, theme, onSelect, onNew, onDelete
       <div className="h-4 w-full shrink-0" aria-hidden />
 
       <nav aria-label="Sessions" className="no-scrollbar flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto pb-2.5">
+        {showProjects && (
+          <div role="group" aria-label="Projects" className="flex shrink-0 flex-col gap-0.5">
+            <div className={cn("group/ph flex shrink-0 items-center gap-1 pl-2", mobile ? "h-8" : "h-6")}>
+              <button
+                type="button"
+                onClick={() => setProjectsOpen((o) => !o)}
+                aria-expanded={projectsOpen}
+                className="flex min-w-0 flex-1 items-center gap-1 text-left text-[13px] leading-4 font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                Projects
+                <Icon name="chevron-down" size={12} className={cn("text-icon-muted transition-transform", !projectsOpen && "-rotate-90", !mobile && "opacity-0 group-hover/ph:opacity-100")} />
+              </button>
+              {(onNewProject || onOpenFolder) && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    aria-label="Add project"
+                    className={cn(
+                      "flex items-center justify-center rounded-[4px] text-icon-muted outline-none hover:bg-accent hover:text-icon data-[popup-open]:bg-pressed data-[popup-open]:text-icon",
+                      mobile ? "size-8" : "size-5",
+                    )}
+                  >
+                    <Icon name="plus" size={mobile ? 16 : 14} />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="min-w-44">
+                    {onNewProject && (
+                      <DropdownMenuItem className={cn(mobile && "min-h-10 text-[14px]")} disabled={busy} onClick={onNewProject}>
+                        <Icon name="workspace-new" /> New project…
+                      </DropdownMenuItem>
+                    )}
+                    {onOpenFolder && (
+                      <DropdownMenuItem className={cn(mobile && "min-h-10 text-[14px]")} disabled={busy} onClick={onOpenFolder}>
+                        <Icon name="folder-add-left" /> Open folder…
+                      </DropdownMenuItem>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+            </div>
+
+            {projectsOpen && (
+              <>
+                {projectList.length === 0 && (
+                  <button
+                    type="button"
+                    disabled={busy || !(onNewProject || onOpenFolder)}
+                    onClick={() => (onNewProject ?? onOpenFolder)?.()}
+                    className={cn("oc-row flex shrink-0 items-center gap-2 rounded-[6px] px-2 text-left text-faint hover:text-foreground", mobile ? "h-10 text-[14px]" : "h-7 text-[13px]")}
+                  >
+                    <Icon name="workspace-new" className="shrink-0" />
+                    {onNewProject ? "Create your first project" : "No projects yet"}
+                  </button>
+                )}
+                {(allProjects ? projectList : projectList.slice(0, PROJECTS_SHOWN)).map((p) => {
+                  const name = folderName(p.dir);
+                  const filtered = projectFilter === p.dir;
+                  const menu = (
+                    <>
+                      <DropdownMenuItem className={cn(mobile && "min-h-10 text-[14px]")} disabled={busy} onClick={() => onProjectSession?.(p.dir)}>
+                        <Icon name="new-session" /> New session here
+                      </DropdownMenuItem>
+                      <DropdownMenuItem className={cn(mobile && "min-h-10 text-[14px]")} onClick={() => setProjectFilter(filtered ? null : p.dir)}>
+                        <Icon name="sessions-stack" /> {filtered ? "Show all sessions" : "Only this project's sessions"}
+                      </DropdownMenuItem>
+                      {onRevealProject && (
+                        <DropdownMenuItem className={cn(mobile && "min-h-10 text-[14px]")} onClick={() => onRevealProject(p.dir)}>
+                          <Icon name="folder" /> Open in {typeof navigator !== "undefined" && /Mac/.test(navigator.platform) ? "Finder" : "Explorer"}
+                        </DropdownMenuItem>
+                      )}
+                      <DropdownMenuItem className={cn(mobile && "min-h-10 text-[14px]")} onClick={() => void navigator.clipboard?.writeText(p.dir)}>
+                        <Icon name="copy" /> Copy path
+                      </DropdownMenuItem>
+                    </>
+                  );
+                  return (
+                    <ContextMenu key={p.dir} menu={menu}>
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        title={p.dir}
+                        aria-pressed={filtered}
+                        data-state={filtered ? "pressed" : undefined}
+                        onClick={() => setProjectFilter(filtered ? null : p.dir)}
+                        onKeyDown={(e) => e.key === "Enter" && setProjectFilter(filtered ? null : p.dir)}
+                        className={cn(
+                          "oc-row group relative flex w-full shrink-0 cursor-default items-center gap-2 rounded-[6px] px-2 leading-4 font-medium outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+                          mobile ? "h-10 text-[14px]" : "h-7 text-[13px]",
+                          filtered ? "text-foreground" : "text-faint hover:text-foreground",
+                        )}
+                      >
+                        <ProjectAvatar name={name} />
+                        <span className="min-w-0 flex-1 truncate">{name}</span>
+                        {p.running && (
+                          <span className={cn("flex size-4 shrink-0 items-center justify-center", !mobile && "group-hover:hidden")}>
+                            <span className="oc-activity" />
+                          </span>
+                        )}
+                        {p.count > 0 && <span className={cn("shrink-0 text-[11px] font-normal text-faint tabular-nums", !mobile && "group-hover:hidden group-has-[[data-popup-open]]:hidden")}>{p.count}</span>}
+                        {onProjectSession && (
+                          <button
+                            type="button"
+                            aria-label={`New session in ${name}`}
+                            disabled={busy}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onProjectSession(p.dir);
+                            }}
+                            className={cn(
+                              "items-center justify-center rounded-[4px] text-icon-muted outline-none hover:bg-accent hover:text-icon",
+                              mobile ? "flex size-9 rounded-[6px]" : "hidden size-5 group-hover:flex group-has-[[data-popup-open]]:flex",
+                            )}
+                          >
+                            <Icon name="plus" size={mobile ? 16 : 14} />
+                          </button>
+                        )}
+                        <DropdownMenu>
+                          <DropdownMenuTrigger
+                            onClick={(e) => e.stopPropagation()}
+                            aria-label="Project options"
+                            className={cn(
+                              "items-center justify-center rounded-[4px] text-icon-muted outline-none hover:bg-accent hover:text-icon data-[popup-open]:flex data-[popup-open]:bg-pressed data-[popup-open]:text-icon",
+                              mobile ? "-mr-1.5 flex size-9 rounded-[6px]" : "-mr-1 hidden size-5 group-hover:flex",
+                            )}
+                          >
+                            <Icon name="outline-dots" size={mobile ? 16 : 14} />
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end" className="min-w-48" onClick={(e) => e.stopPropagation()}>
+                            {menu}
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </div>
+                    </ContextMenu>
+                  );
+                })}
+                {projectList.length > PROJECTS_SHOWN && (
+                  <button
+                    type="button"
+                    onClick={() => setAllProjects((a) => !a)}
+                    className={cn("oc-row flex shrink-0 items-center rounded-[6px] px-2 text-left text-[12px] text-faint hover:text-foreground", mobile ? "h-9" : "h-6")}
+                  >
+                    {allProjects ? "Show less" : `Show ${projectList.length - PROJECTS_SHOWN} more`}
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
+        {projectFilter && (
+          <div className={cn("flex shrink-0 items-center gap-2 rounded-[6px] bg-layer-1 px-2 text-[12px] text-muted-foreground shadow-[inset_0_0_0_0.5px_var(--border-muted)]", mobile ? "h-9" : "h-7")}>
+            <span className="min-w-0 flex-1 truncate">
+              Sessions in <span className="font-medium text-foreground">{folderName(projectFilter)}</span>
+            </span>
+            <IconButton size="small" aria-label="Show all sessions" onClick={() => setProjectFilter(null)} className={cn(mobile && "size-8")}>
+              <Icon name="close" size={12} />
+            </IconButton>
+          </div>
+        )}
+
         {groups.map(([label, items]) => (
           <div key={label} role="group" aria-label={label} className="flex shrink-0 flex-col gap-0.5">
             <div className={cn("flex shrink-0 items-center px-2 text-[13px] leading-4 font-medium text-muted-foreground", mobile ? "h-8" : "h-6")}>{label}</div>
@@ -341,7 +557,7 @@ export function Sidebar({ list, activeId, busy, theme, onSelect, onNew, onDelete
             })}
           </div>
         ))}
-        {groups.length === 0 && <p className="px-2 py-2 text-[13px] leading-4 text-faint">{q ? "No sessions found" : "No sessions yet"}</p>}
+        {groups.length === 0 && <p className="px-2 py-2 text-[13px] leading-4 text-faint">{q ? "No sessions found" : projectFilter ? "No sessions in this project yet" : "No sessions yet"}</p>}
       </nav>
 
       {selecting ? (

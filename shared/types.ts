@@ -290,6 +290,12 @@ export interface LocalClawApi {
   integrationsConnect?(id: string, values: Record<string, string>): Promise<IntegrationInfo[]>;
   integrationsDisconnect?(id: string): Promise<IntegrationInfo[]>;
   integrationsSetEnabled?(id: string, enabled: boolean): Promise<IntegrationInfo[]>;
+  /** Desktop only: where new projects go by default (Settings default folder, else ~/Projects). */
+  projectDefaultParent?(): Promise<string>;
+  /** Desktop only: make a new project folder (optionally `git init`) and return its path. */
+  projectCreate?(opts: { parent: string; name: string; git: boolean }): Promise<{ path: string; gitError?: string }>;
+  /** Desktop only: open a project folder in Explorer / Finder. */
+  projectReveal?(dir: string): Promise<void>;
   remoteGet?(): Promise<RemoteInfo>;
   remoteSet?(cfg: RemoteConfig): Promise<RemoteInfo>;
   /** Regenerates the access token AND revokes every Google-verified session. */
