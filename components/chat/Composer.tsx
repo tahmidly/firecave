@@ -151,8 +151,7 @@ function LimitReadout({ limit, className }: { limit: Limit; className?: string }
         <span className={toneText(pct)}>{pct}%</span>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" side="top" sideOffset={8} className="w-80 p-0">
-        <div className="flex flex-col gap-4 p-4">
-          <span className="text-[13px] font-[530] text-foreground">Plan usage</span>
+        <div className="flex flex-col gap-3.5 px-4 py-3.5">
           {windows.map((w) => {
             const v = Math.max(0, Math.min(100, Math.round(w.pct)));
             return (
