@@ -311,7 +311,6 @@ export function Sidebar({
           <NavRow tall={mobile} icon={icon("magnifying-glass")} label="Search" onClick={() => setSearching(true)} />
         )}
         {onProjects && <NavRow tall={mobile} icon={icon("folder")} label="Projects" current={projectsOpen} onClick={onProjects} />}
-        <NavRow tall={mobile} icon={icon("puzzle")} label="Plugins" onClick={onPlugins} />
       </nav>
 
       <div aria-label="Sessions" role="navigation" className="no-scrollbar mt-4 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pb-2.5">

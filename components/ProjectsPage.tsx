@@ -192,7 +192,8 @@ export function ProjectsPage({ projects, onOpen, onNewProject, onOpenFolder, onR
 
   return (
     <div ref={root} tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-background outline-none">
-      <div className={cn("mx-auto flex w-full max-w-[880px] flex-col px-6 pb-20 pt-10", mobile && "px-4 pb-[calc(48px+env(safe-area-inset-bottom))] pt-3")}>
+      {/* Full width and full height: the title sits at the left, an empty page centres its message. */}
+      <div className={cn("flex min-h-full w-full flex-1 flex-col px-6 pb-10 pt-5", mobile && "px-4 pb-[calc(48px+env(safe-area-inset-bottom))] pt-3")}>
         {/* Header */}
         <div className="flex min-w-0 items-center gap-2">
           {mobile ? (
@@ -213,7 +214,7 @@ export function ProjectsPage({ projects, onOpen, onNewProject, onOpenFolder, onR
         </div>
 
         {projects.length === 0 ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-3 py-24 text-center">
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 pb-16 text-center">
             <span className="flex size-12 items-center justify-center rounded-[10px] bg-layer-1 text-muted-foreground shadow-[inset_0_0_0_0.5px_var(--border)]">
               <Icon name="folder" size={22} />
             </span>
