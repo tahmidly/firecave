@@ -657,7 +657,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
       effort={conv.effort ?? "default"}
       onEffort={(e) => update(conv.id, (c) => ({ ...c, effort: e as Effort }))}
       limit={fiveHour}
-      project={<ProjectPicker inline cwd={conv.cwd} recent={recent} onPick={setFolder} onBrowse={pickFolder} onNone={() => setFolder(null)} />}
+      project={empty && <ProjectPicker inline cwd={conv.cwd} recent={recent} onPick={setFolder} onBrowse={pickFolder} onNone={() => setFolder(null)} />}
     />
   );
 
