@@ -83,7 +83,15 @@ interface Props {
   extra?: React.ReactNode;
   /** Plan usage window (Claude Code's 5-hour limit), shown as a small ring + percentage left of send/stop. */
   limit?: Limit | null;
+  /** Parallel agents: how many separate sessions one prompt starts (1 = normal). */
+  agents?: number;
+  onAgents?: (n: number) => void;
+  /** Give each extra agent its own git worktree so they don't edit the same files. */
+  worktrees?: boolean;
+  onWorktrees?: (v: boolean) => void;
 }
+
+const AGENT_COUNTS = [1, 2, 3, 4];
 
 /** opencode's composer placeholder copy. */
 const PLACEHOLDER = "Ask anything, / for commands, @ for context…";
@@ -372,6 +380,39 @@ export function Composer(p: Props) {
                 </DropdownMenu>
               )}
 
+              {p.onAgents && (
+                <DropdownMenu>
+                  <TipChip tip="Run several agents on the same prompt, each in its own session">
+                    <TooltipTrigger render={<DropdownMenuTrigger className={cn(chip, (p.agents ?? 1) > 1 && "text-foreground")} />}>
+                      <Icon name="sessions-stack" className="shrink-0" />
+                      <span className="truncate leading-5">{(p.agents ?? 1) === 1 ? "1 agent" : `${p.agents} agents`}</span>
+                      <Chevron />
+                    </TooltipTrigger>
+                  </TipChip>
+                  <DropdownMenuContent align="start" side="top" sideOffset={8} className="w-64">
+                    <DropdownMenuGroup>
+                      <DropdownMenuLabel>Parallel agents</DropdownMenuLabel>
+                      <DropdownMenuRadioGroup value={String(p.agents ?? 1)} onValueChange={(v) => p.onAgents?.(Number(v))}>
+                        {AGENT_COUNTS.map((n) => (
+                          <DropdownMenuRadioItem key={n} value={String(n)}>
+                            <Option label={n === 1 ? "1 agent" : `${n} agents`} hint={n === 1 ? "One session" : `${n} sessions work on the same prompt at once`} />
+                          </DropdownMenuRadioItem>
+                        ))}
+                      </DropdownMenuRadioGroup>
+                    </DropdownMenuGroup>
+                    {p.onWorktrees && p.mode === "code" && (
+                      <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem closeOnClick={false} onClick={() => p.onWorktrees?.(!p.worktrees)}>
+                          <Icon name={p.worktrees ? "check" : "outline-worktree"} className="text-icon-muted" />
+                          <Option label="Separate git worktrees" hint="Each extra agent gets its own copy and branch" />
+                        </DropdownMenuItem>
+                      </>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+
               {p.mode === "code" && (
                 <TipChip tip={p.cwd ?? "Choose the folder Claude works in"}>
                   <TooltipTrigger render={<button type="button" onClick={p.onPickFolder} className={cn(chip, "max-w-[200px]", p.cwd && "text-foreground")} />}>
@@ -601,6 +642,14 @@ function MobileComposer({
           <SheetSection label={`Thinking effort · ${effortLabel}`}>
             {EFFORTS.map((e) => (
               <SheetOption key={e.id} label={e.label} hint={e.hint || undefined} selected={p.effort === e.id} onSelect={() => p.onEffort(e.id)} />
+            ))}
+          </SheetSection>
+        )}
+
+        {p.onAgents && (
+          <SheetSection label={`Parallel agents · ${p.agents ?? 1}`}>
+            {AGENT_COUNTS.map((n) => (
+              <SheetOption key={n} label={n === 1 ? "1 agent" : `${n} agents`} selected={(p.agents ?? 1) === n} onSelect={() => p.onAgents?.(n)} />
             ))}
           </SheetSection>
         )}

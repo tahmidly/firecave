@@ -44,6 +44,7 @@ const api: LocalClawApi = {
   projectDefaultParent: () => ipcRenderer.invoke("project:defaultParent"),
   projectCreate: (opts) => ipcRenderer.invoke("project:create", opts),
   projectReveal: (dir) => ipcRenderer.invoke("project:reveal", dir),
+  projectWorktree: (cwd, n) => ipcRenderer.invoke("project:worktree", cwd, n),
   remoteGet: () => ipcRenderer.invoke("remote:get"),
   remoteSet: (cfg) => ipcRenderer.invoke("remote:set", cfg),
   remoteRegenerate: () => ipcRenderer.invoke("remote:regenerate"),

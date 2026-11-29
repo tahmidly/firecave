@@ -185,6 +185,15 @@ export function useConversations(defaults: { cwd: string | null; model: string }
     [markDirty],
   );
 
+  /** Add a ready-made conversation without switching to it (parallel agents open as background tabs). */
+  const add = useCallback(
+    (c: Conversation) => {
+      setList((prev) => [c, ...prev]);
+      markDirty(c.id);
+    },
+    [markDirty],
+  );
+
   const remove = useCallback(
     (id: string) => {
       stored.current.delete(id);
@@ -208,5 +217,5 @@ export function useConversations(defaults: { cwd: string | null; model: string }
     [markDirty],
   );
 
-  return { list, activeId, setActiveId, update, create, remove, loaded, ownedRef };
+  return { list, activeId, setActiveId, update, create, add, remove, loaded, ownedRef };
 }
