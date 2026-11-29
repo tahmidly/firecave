@@ -25,6 +25,9 @@ interface Props {
   onOpenProject: (dir: string) => void;
   onNewProject?: () => void;
   onOpenFolder?: () => void;
+  /** opencode's utility links under the projects column */
+  onOpenSettings?: () => void;
+  onOpenHelp?: () => void;
   mobile?: boolean;
 }
 
@@ -96,7 +99,7 @@ function moveFocus(e: ReactKeyboardEvent<HTMLElement>, root: HTMLElement | null,
 }
 
 export function HomePage(props: Props): JSX.Element {
-  const { mode, sessions, projects, busyIds, onOpenSession, onNewSession, onOpenProject, onNewProject, onOpenFolder, mobile } = props;
+  const { mode, sessions, projects, busyIds, onOpenSession, onNewSession, onOpenProject, onNewProject, onOpenFolder, onOpenSettings, onOpenHelp, mobile } = props;
   const code = mode === "code";
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState<string | null>(null);
@@ -130,14 +133,6 @@ export function HomePage(props: Props): JSX.Element {
   const searching = query.trim().length > 0;
   const hasProjectActions = !!(onNewProject || onOpenFolder);
 
-  if (withMessages.length === 0) {
-    return (
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
-        <Landing code={code} mobile={mobile} onNewSession={onNewSession} onNewProject={onNewProject} onOpenFolder={onOpenFolder} />
-      </div>
-    );
-  }
-
   const scope =
     code && (projects.length > 0 || hasProjectActions) ? (
       <ProjectScope
@@ -167,6 +162,8 @@ export function HomePage(props: Props): JSX.Element {
               onOpenProject={onOpenProject}
               onNewProject={onNewProject}
               onOpenFolder={onOpenFolder}
+              onOpenSettings={onOpenSettings}
+              onOpenHelp={onOpenHelp}
             />
           )}
 
@@ -498,6 +495,8 @@ function ProjectsColumn({
   onOpenProject,
   onNewProject,
   onOpenFolder,
+  onOpenSettings,
+  onOpenHelp,
 }: {
   projects: ProjectSummary[];
   selected: ProjectSummary | null;
@@ -505,6 +504,8 @@ function ProjectsColumn({
   onOpenProject: (dir: string) => void;
   onNewProject?: () => void;
   onOpenFolder?: () => void;
+  onOpenSettings?: () => void;
+  onOpenHelp?: () => void;
 }) {
   const hasActions = !!(onNewProject || onOpenFolder);
   return (
@@ -524,7 +525,7 @@ function ProjectsColumn({
                 FOCUS,
               )}
             >
-              <Icon name="plus" />
+              <Icon name="folder-add-left" />
             </DropdownMenuTrigger>
             <MenuSurface className="min-w-44">
               <ProjectActionItems onNewProject={onNewProject} onOpenFolder={onOpenFolder} />
@@ -533,21 +534,8 @@ function ProjectsColumn({
         )}
       </div>
 
-      <div className="mb-8 min-h-0 min-w-0 flex-1 overflow-y-auto pr-3">
+      <div className="min-h-0 min-w-0 shrink overflow-y-auto pr-3">
         <div className="flex min-w-0 flex-col gap-1">
-          {projects.length > 0 && (
-            <div className={cn("relative flex h-7 min-w-0 items-center rounded-[6px] bg-(--row-bg)", rowSurface(!selected))}>
-              <button
-                type="button"
-                aria-pressed={!selected}
-                onClick={() => onPick(null)}
-                className={navButton(!selected)}
-              >
-                <Icon name="folder" className="text-icon-muted" />
-                <span className={NAV_LABEL}>All projects</span>
-              </button>
-            </div>
-          )}
           {projects.map((p) => (
             <ProjectRow
               key={p.dir}
@@ -568,6 +556,22 @@ function ProjectsColumn({
           )}
         </div>
       </div>
+      {(onOpenSettings || onOpenHelp) && (
+        <div className="mb-8 mt-4 flex shrink-0 flex-col gap-1 pr-3">
+          {onOpenSettings && (
+            <button type="button" onClick={onOpenSettings} className={cn(navButton(false), "text-faint hover:bg-layer-1")}>
+              <Icon name="settings-gear" className="text-icon-muted" />
+              <span className={NAV_LABEL}>Settings</span>
+            </button>
+          )}
+          {onOpenHelp && (
+            <button type="button" onClick={onOpenHelp} className={cn(navButton(false), "text-faint hover:bg-layer-1")}>
+              <Icon name="help" className="text-icon-muted" />
+              <span className={NAV_LABEL}>Help</span>
+            </button>
+          )}
+        </div>
+      )}
     </aside>
   );
 }

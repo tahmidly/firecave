@@ -773,6 +773,8 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
                 onOpenProject={openInProject}
                 onNewProject={canCreate ? () => setNewProject(true) : undefined}
                 onOpenFolder={canCreate ? () => void pickFolder() : undefined}
+                onOpenSettings={() => setShowSettings("preferences")}
+                onOpenHelp={() => window.open("https://github.com/tahmidly/firecave#readme", "_blank", "noopener")}
               />
             </div>
           ) : showProjects && !showSettings ? (
