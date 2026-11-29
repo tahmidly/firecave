@@ -192,7 +192,7 @@ export function Sidebar({
         </DropdownMenuItem>
         {c.cwd && (
           <DropdownMenuItem className={itemCls} onClick={(e) => (e.stopPropagation(), void navigator.clipboard?.writeText(c.cwd ?? ""))}>
-            <Icon name="copy" /> Copy project path
+            <Icon name="copy" /> Copy path
           </DropdownMenuItem>
         )}
         <DropdownMenuSeparator />

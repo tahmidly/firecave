@@ -152,7 +152,7 @@ export function TitleBar(p: Props) {
                     {c.cwd && (
                       <>
                         <DropdownMenuSeparator />
-                        <DropdownMenuItem onClick={() => void navigator.clipboard?.writeText(c.cwd ?? "")}>Copy project path</DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => void navigator.clipboard?.writeText(c.cwd ?? "")}>Copy path</DropdownMenuItem>
                       </>
                     )}
                   </>
