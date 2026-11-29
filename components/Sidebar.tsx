@@ -39,6 +39,8 @@ interface Props {
   projectsOpen?: boolean;
   /** Pin / unpin a session in the Starred section. */
   onStar?: (id: string, starred: boolean) => void;
+  /** Start a new session in a folder (the "+" on a folder heading). */
+  onNewInFolder?: (dir: string) => void;
 }
 
 /** Sidebar nav row: icon + label, faint until hovered, a tint when current. */
@@ -89,7 +91,10 @@ export function Sidebar({
   onProjects,
   projectsOpen = false,
   onStar,
+  onNewInFolder,
 }: Props) {
+  /** Folder groups the user collapsed (by path; "" = no project). */
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [q, setQ] = useState("");
   const [searching, setSearching] = useState(false);
   /** Multi-select: Ctrl/Cmd+click toggles, Shift+click selects a range. */
@@ -132,7 +137,19 @@ export function Sidebar({
     return { starred: shown.filter((c) => c.starred), recents: shown.filter((c) => !c.starred) };
   }, [list, q]);
 
-  const ordered = [...starred, ...recents];
+  /** Unstarred sessions divided by project folder, the most recently active folder first ("" = no project). */
+  const folders = useMemo(() => {
+    const m = new Map<string, Conversation[]>();
+    for (const c of recents) {
+      const k = c.cwd ?? "";
+      m.set(k, [...(m.get(k) ?? []), c]);
+    }
+    return [...m.entries()];
+  }, [recents]);
+  // Only one bucket and it has no folder (e.g. Chat mode): a plain "Recents" list.
+  const plainRecents = folders.length === 1 && folders[0][0] === "";
+
+  const ordered = [...starred, ...folders.flatMap(([, items]) => items)];
   const emptyIds = list.filter((c) => c.messages.length === 0 && c.id !== activeId).map((c) => c.id);
 
   function toggle(id: string) {
@@ -320,11 +337,57 @@ export function Sidebar({
             {starred.map(row)}
           </div>
         )}
-        {recents.length > 0 && (
+        {plainRecents ? (
           <div role="group" aria-label="Recents" className="flex shrink-0 flex-col gap-px">
             <SectionLabel mobile={mobile}>Recents</SectionLabel>
             {recents.map(row)}
           </div>
+        ) : (
+          folders.map(([dir, items]) => {
+            const name = dir ? folderName(dir) : "No project";
+            const isCollapsed = collapsed.has(dir) && !q;
+            const anyRunning = items.some((c) => busyIds.includes(c.id));
+            return (
+              <div key={dir || "-"} role="group" aria-label={name} className="flex shrink-0 flex-col gap-px">
+                <div className={cn("group/fh flex shrink-0 items-center gap-1 pr-1", mobile ? "h-8" : "h-7")}>
+                  <button
+                    type="button"
+                    title={dir || undefined}
+                    aria-expanded={!isCollapsed}
+                    onClick={() =>
+                      setCollapsed((s) => {
+                        const n = new Set(s);
+                        if (n.has(dir)) n.delete(dir);
+                        else n.add(dir);
+                        return n;
+                      })
+                    }
+                    className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-[6px] px-2 text-left text-[12px] leading-4 text-faint outline-none hover:text-muted-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                  >
+                    <Icon name={dir ? "folder" : "comment"} size={13} className="shrink-0" />
+                    <span className="min-w-0 truncate">{name}</span>
+                    {isCollapsed && <span className="shrink-0 tabular-nums">{items.length}</span>}
+                    {isCollapsed && anyRunning && <span className="oc-activity shrink-0" />}
+                    <Icon name="chevron-down" size={12} className={cn("shrink-0 transition-transform", isCollapsed && "-rotate-90", !mobile && "opacity-0 group-hover/fh:opacity-100")} />
+                  </button>
+                  {dir && onNewInFolder && (
+                    <Hint label={`New session in ${name}`}>
+                      <IconButton
+                        size="small"
+                        aria-label={`New session in ${name}`}
+                        disabled={busy}
+                        onClick={() => onNewInFolder(dir)}
+                        className={cn(mobile ? "size-8" : "opacity-0 group-hover/fh:opacity-100 focus-visible:opacity-100")}
+                      >
+                        <Icon name="plus" size={14} />
+                      </IconButton>
+                    </Hint>
+                  )}
+                </div>
+                {!isCollapsed && items.map(row)}
+              </div>
+            );
+          })
         )}
         {ordered.length === 0 && <p className="px-2 py-2 text-[13px] leading-4 text-faint">{q ? "No sessions found" : "No sessions yet"}</p>}
       </div>

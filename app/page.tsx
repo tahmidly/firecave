@@ -537,6 +537,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
         : undefined,
     projectsOpen: showProjects,
     onStar: (id: string, starred: boolean) => update(id, (c) => ({ ...c, starred: starred || undefined }), false),
+    onNewInFolder: mode === "code" ? openInProject : undefined,
   };
 
   const newProjectDialog = (
