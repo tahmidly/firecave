@@ -102,7 +102,25 @@ export function HomePage(props: Props): JSX.Element {
   const { mode, sessions, projects, busyIds, onOpenSession, onNewSession, onOpenProject, onNewProject, onOpenFolder, onOpenSettings, onOpenHelp, mobile } = props;
   const code = mode === "code";
   const [query, setQuery] = useState("");
-  const [picked, setPicked] = useState<string | null>(null);
+  // The project filter survives restarts (per mode).
+  const [picked, setPickedRaw] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(`localclaw.home.project.${mode}`);
+    } catch {
+      return null;
+    }
+  });
+  const setPicked = (fn: (cur: string | null) => string | null) =>
+    setPickedRaw((cur) => {
+      const next = fn(cur);
+      try {
+        if (next) localStorage.setItem(`localclaw.home.project.${mode}`, next);
+        else localStorage.removeItem(`localclaw.home.project.${mode}`);
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 

@@ -32,6 +32,22 @@ import { MobileDrawer } from "@/components/shell/MobileDrawer";
 import { MobileHeader, type MobilePanelKind } from "@/components/shell/MobileHeader";
 import type { PanelTab } from "@/components/RightPanel";
 
+/** Per-device UI memory (tabs, mode, view, project). Storage can be unavailable: never let that break the app. */
+function loadPref(k: string): string | null {
+  try {
+    return typeof window === "undefined" ? null : localStorage.getItem(k);
+  } catch {
+    return null;
+  }
+}
+function savePref(k: string, v: string): void {
+  try {
+    localStorage.setItem(k, v);
+  } catch {
+    /* ignore */
+  }
+}
+
 export default function Home() {
   const [settings, setSettings] = useState<Settings | null>(null);
   // null = still checking. Remote devices must present a valid token before anything loads.
@@ -89,7 +105,8 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
     setShowProjects(false);
     setShowSettingsRaw(v);
   };
-  const [sidebar, setSidebar] = useState(false);
+  /** Sidebar open/closed, remembered across launches. */
+  const [sidebar, setSidebar] = useState(() => loadPref("localclaw.sidebarOpen") === "1");
   /** Bumped by the titlebar search button: opens the sidebar with its search field focused. */
   const [searchRequest, setSearchRequest] = useState(0);
   const [sidebarWidth, setSidebarWidth] = usePaneWidth("localclaw.sidebarWidth", 264, 180, 480);
@@ -292,35 +309,40 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
     }
     setHome(false); // opening or creating a session leaves Home
     setOpenTabs((t) => (t.includes(activeId) ? t : [...t, activeId]));
-    try {
-      localStorage.setItem("localclaw.activeTab", activeId);
-      localStorage.setItem("localclaw.mode", list.find((c) => c.id === activeId)?.mode ?? "code");
-    } catch {
-      /* ignore */
-    }
+    const c = list.find((x) => x.id === activeId);
+    const m = c?.mode ?? "code";
+    savePref("localclaw.activeTab", activeId);
+    savePref("localclaw.mode", m);
+    savePref(`localclaw.activeTab.${m}`, activeId); // each mode reopens its own last tab
+    if (m === "code" && c?.cwd) savePref("localclaw.project", c.cwd);
   }, [activeId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Remember which view was showing (a session, Home or the Projects page) and the sidebar.
+  useEffect(() => {
+    if (started.current) savePref("localclaw.view", showProjects ? "projects" : home ? "home" : "session");
+  }, [home, showProjects]);
+  useEffect(() => savePref("localclaw.sidebarOpen", sidebar ? "1" : "0"), [sidebar]);
 
   // On launch / refresh: reopen the tabs that were open (and the last active one). With none, show Home in the
   // last-used mode. Never open a new tab by itself.
   useEffect(() => {
     if (!loaded || started.current) return;
     started.current = true;
-    const read = (k: string) => {
-      try {
-        return localStorage.getItem(k);
-      } catch {
-        return null;
-      }
-    };
+    const read = loadPref;
+    const view = read("localclaw.view");
+    const lastMode = read("localclaw.mode") === "chat" ? "chat" : "code";
     const alive = openTabs.filter((id) => list.some((c) => c.id === id));
     const last = read("localclaw.activeTab");
     const pick = last && alive.includes(last) ? last : alive[alive.length - 1];
-    if (pick) {
+    if (pick && view !== "home") {
       setActiveId(pick);
+      if (view === "projects" && lastMode === "code") setShowProjects(true);
       return;
     }
-    const lastMode = read("localclaw.mode") === "chat" ? "chat" : "code";
-    const sameMode = [...list].filter((c) => (c.mode ?? "code") === lastMode).sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    // Home: sit in the last-used mode and, for Code, the last project (so New session starts there).
+    const lastProject = read("localclaw.project");
+    const byRecent = [...list].filter((c) => (c.mode ?? "code") === lastMode).sort((a, b) => b.updatedAt - a.updatedAt);
+    const sameMode = (lastMode === "code" && lastProject ? byRecent.find((c) => c.cwd === lastProject) : undefined) ?? byRecent[0];
     if (sameMode && sameMode.id !== activeId) {
       quietPick.current = true;
       setActiveId(sameMode.id);
@@ -444,7 +466,10 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   function switchMode(next: AppMode) {
     if (running || next === mode) return;
     setShowSettings(null);
-    const latest = [...list].filter((c) => (c.mode ?? "code") === next).sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    // Go back to the tab last used in that mode, if it is still open; otherwise its newest session.
+    const remembered = loadPref(`localclaw.activeTab.${next}`);
+    const back = remembered && openTabs.includes(remembered) ? list.find((c) => c.id === remembered && (c.mode ?? "code") === next) : undefined;
+    const latest = back ?? [...list].filter((c) => (c.mode ?? "code") === next).sort((a, b) => b.updatedAt - a.updatedAt)[0];
     if (latest) setActiveId(latest.id);
     else create(next === "code" ? settings.defaultDir || null : null, conv!.model, next);
   }
