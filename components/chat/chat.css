@@ -169,13 +169,6 @@
 }
 
 /* ---------- Composer ---------- */
-/* The thinking-effort chip hides at its default until the pointer is over the composer. */
-@media (hover: hover) {
-  .oc-composer:not(:hover) .oc-variant-default:not(:focus-visible, [data-popup-open]) {
-    opacity: 0;
-    pointer-events: none;
-  }
-}
 .oc-composer-controls {
   scrollbar-width: none;
 }
