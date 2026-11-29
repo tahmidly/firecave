@@ -9,6 +9,8 @@ import { DropdownMenu, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrig
 import { EmptyAvatar, ProjectAvatar, folderName } from "@/components/shell/ProjectAvatar";
 import { Wordmark } from "@/components/Wordmark";
 import { cn } from "@/lib/utils";
+import { ContextMenu } from "@/components/shell/ContextMenu";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 /*
  * Home screen, ported from opencode's HomeView (packages/app/src/home): a projects column on the left and the
@@ -28,7 +30,27 @@ interface Props {
   /** opencode's utility links under the projects column */
   onOpenSettings?: () => void;
   onOpenHelp?: () => void;
+  /** Right-click menu on a session (opencode): add it as a tab without switching, rename, delete. */
+  onOpenInBackground?: (id: string) => void;
+  onRename?: (id: string, title: string) => void;
+  onDelete?: (id: string) => void;
   mobile?: boolean;
+}
+
+/** Save a session as Markdown (Export…). */
+function exportSession(c: Conversation) {
+  const lines = [`# ${c.title || "Untitled"}`, ""];
+  if (c.cwd) lines.push(`Project: ${c.cwd}`, "");
+  for (const m of c.messages) {
+    lines.push(m.role === "user" ? "## You" : "## Claude", "", m.text.trim(), "");
+    for (const t of m.tools) lines.push(`> Tool: ${t.name}`, "");
+  }
+  const url = URL.createObjectURL(new Blob([lines.join(String.fromCharCode(10))], { type: "text/markdown;charset=utf-8" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${(c.title || "session").replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 80) || "session"}.md`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 type GroupId = "today" | "yesterday" | "week" | "older";
@@ -99,7 +121,8 @@ function moveFocus(e: ReactKeyboardEvent<HTMLElement>, root: HTMLElement | null,
 }
 
 export function HomePage(props: Props): JSX.Element {
-  const { mode, sessions, projects, busyIds, onOpenSession, onNewSession, onOpenProject, onNewProject, onOpenFolder, onOpenSettings, onOpenHelp, mobile } = props;
+  const { mode, sessions, projects, busyIds, onOpenSession, onNewSession, onOpenProject, onNewProject, onOpenFolder, onOpenSettings, onOpenHelp, onOpenInBackground, onRename, onDelete, mobile } = props;
+  const [deleting, setDeleting] = useState<Conversation | null>(null);
   const code = mode === "code";
   const [query, setQuery] = useState("");
   // The project filter survives restarts (per mode).
@@ -259,7 +282,7 @@ export function HomePage(props: Props): JSX.Element {
             </div>
 
             {/* "New session", pinned to the group header line on the right (opencode places it the same way). */}
-            <div className="pointer-events-none sticky top-(--home-hdr) z-20 h-0">
+            <div className={cn("pointer-events-none sticky top-(--home-hdr) z-20 h-0", withMessages.length === 0 && "hidden")}>
               <div className="flex justify-end">
                 <Btn
                   variant="ghost-muted"
@@ -284,6 +307,7 @@ export function HomePage(props: Props): JSX.Element {
                     searchRef.current?.focus();
                   }}
                   onOpenProject={onOpenProject}
+                  onNewSession={onNewSession}
                 />
               ) : (
                 groups.map((g, gi) => (
@@ -309,6 +333,9 @@ export function HomePage(props: Props): JSX.Element {
                           mobile={mobile}
                           onOpen={onOpenSession}
                           onKeyDown={(e) => moveFocus(e, listRef.current, searchRef.current)}
+                          onOpenInBackground={onOpenInBackground}
+                          onRename={onRename}
+                          onDelete={onDelete ? () => setDeleting(c) : undefined}
                         />
                       ))}
                     </div>
@@ -319,6 +346,30 @@ export function HomePage(props: Props): JSX.Element {
           </section>
         </div>
       </div>
+      <Dialog open={!!deleting} onOpenChange={(o) => !o && setDeleting(null)}>
+        <DialogContent className="sm:max-w-[400px]">
+          <DialogHeader>
+            <DialogTitle>Delete session?</DialogTitle>
+            <DialogDescription>
+              &ldquo;<bdi>{deleting?.title || "Untitled"}</bdi>&rdquo; and its messages will be deleted. This can&apos;t be undone.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Btn variant="ghost" onClick={() => setDeleting(null)}>
+              Cancel
+            </Btn>
+            <Btn
+              variant="danger"
+              onClick={() => {
+                if (deleting) onDelete?.(deleting.id);
+                setDeleting(null);
+              }}
+            >
+              Delete
+            </Btn>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
@@ -335,6 +386,9 @@ function SessionRow({
   mobile,
   onOpen,
   onKeyDown,
+  onOpenInBackground,
+  onRename,
+  onDelete,
 }: {
   c: Conversation;
   code: boolean;
@@ -343,14 +397,75 @@ function SessionRow({
   mobile?: boolean;
   onOpen: (id: string) => void;
   onKeyDown: (e: ReactKeyboardEvent<HTMLButtonElement>) => void;
+  onOpenInBackground?: (id: string) => void;
+  onRename?: (id: string, title: string) => void;
+  onDelete?: () => void;
 }) {
   const title = c.title?.trim() || "Untitled";
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(title);
+
+  if (editing) {
+    const commit = () => {
+      const t = draft.trim();
+      if (t && t !== title) onRename?.(c.id, t);
+      setEditing(false);
+    };
+    return (
+      <div className={cn("flex w-full min-w-0 items-center rounded-[6px] bg-layer-1 ps-1.5 pe-3 md:ps-3", mobile ? "h-12" : "h-10")}>
+        <input
+          autoFocus
+          value={draft}
+          aria-label="Session name"
+          onChange={(e) => setDraft(e.target.value)}
+          onFocus={(e) => e.currentTarget.select()}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") commit();
+            if (e.key === "Escape") {
+              e.stopPropagation();
+              setEditing(false);
+            }
+          }}
+          className="touch-input h-7 min-w-0 flex-1 rounded-[4px] bg-background px-2 text-[14px] font-medium text-foreground shadow-input outline-none"
+        />
+      </div>
+    );
+  }
+
+  const menu = (
+    <>
+      <DropdownMenuItem onClick={() => onOpen(c.id)}>Open</DropdownMenuItem>
+      {onOpenInBackground && <DropdownMenuItem onClick={() => onOpenInBackground(c.id)}>Open in background</DropdownMenuItem>}
+      <DropdownMenuSeparator />
+      {onRename && (
+        <DropdownMenuItem
+          onClick={() => {
+            setDraft(title);
+            setEditing(true);
+          }}
+        >
+          Rename
+        </DropdownMenuItem>
+      )}
+      <DropdownMenuItem onClick={() => exportSession(c)}>Export…</DropdownMenuItem>
+      {onDelete && (
+        <>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant="destructive" onClick={onDelete}>
+            Delete…
+          </DropdownMenuItem>
+        </>
+      )}
+    </>
+  );
   const project = c.cwd ? folderName(c.cwd) : null;
   const projectName = showProject ? project : null;
   // Phones stack title and project on two lines (opencode's home view.css), in a 48px row.
   const stacked = !!mobile && !!projectName;
 
   return (
+    <ContextMenu menu={menu}>
     <button
       type="button"
       data-home-session
@@ -396,6 +511,7 @@ function SessionRow({
       </time>
       {busy && <span className="oc-activity ms-0.5 shrink-0" role="status" aria-label="Running" />}
     </button>
+    </ContextMenu>
   );
 }
 
@@ -406,6 +522,7 @@ function NoResults({
   mobile,
   onClear,
   onOpenProject,
+  onNewSession,
 }: {
   searching: boolean;
   query: string;
@@ -413,6 +530,7 @@ function NoResults({
   mobile?: boolean;
   onClear: () => void;
   onOpenProject: (dir: string) => void;
+  onNewSession: () => void;
 }) {
   if (searching) {
     return (
@@ -425,6 +543,19 @@ function NoResults({
     );
   }
   const name = project ? folderName(project.dir) : null;
+  if (!name) {
+    // opencode's empty Home: "Nothing here yet" with a New session button.
+    return (
+      <div className="flex flex-col items-center gap-4 px-6 pt-[52px] text-center">
+        <div className="text-[14px] font-medium leading-5 text-foreground">Nothing here yet</div>
+        <p className="text-[14px] leading-5 font-normal text-muted-foreground">Create a session to get started</p>
+        <Btn variant="neutral" onClick={onNewSession} className={cn("gap-2 px-3 text-[14px]", mobile ? "h-10 max-md:h-10" : "h-8")}>
+          <Icon name="new-session" className="text-icon-muted" />
+          New session
+        </Btn>
+      </div>
+    );
+  }
   return (
     <div className="flex flex-col items-center gap-4 px-6 pt-[52px] text-center">
       <div className="text-[13px] font-medium leading-5 text-foreground">No sessions yet</div>

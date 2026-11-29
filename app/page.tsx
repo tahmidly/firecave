@@ -100,6 +100,8 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   const [showProjects, setShowProjects] = useState(false);
   /** The Home (welcome) page: shown when every tab of this mode has been closed. */
   const [home, setHome] = useState(false);
+  /** Which mode Home is showing (Home can show a mode that has no open session yet). */
+  const [homeMode, setHomeMode] = useState<AppMode | null>(null);
   /** Any navigation (settings, a session, a new session) also leaves the Projects page. */
   const setShowSettings = (v: SettingsPageId | null) => {
     setShowProjects(false);
@@ -175,7 +177,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
 
   const api = typeof window !== "undefined" ? getApi() : undefined;
   const conv = list.find((c) => c.id === activeId) ?? null;
-  const mode: AppMode = conv?.mode ?? "code";
+  const mode: AppMode = home && homeMode ? homeMode : (conv?.mode ?? "code");
 
   useEffect(() => {
     api?.getStatus().then(setStatus);
@@ -347,6 +349,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
       quietPick.current = true;
       setActiveId(sameMode.id);
     }
+    setHomeMode(lastMode);
     setHome(true);
   }, [loaded]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -466,12 +469,19 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   function switchMode(next: AppMode) {
     if (running || next === mode) return;
     setShowSettings(null);
-    // Go back to the tab last used in that mode, if it is still open; otherwise its newest session.
+    // Go back to the tab last used in that mode (or another open tab of it). With none open, show that mode's
+    // Home: switching modes never creates or reopens a session by itself.
     const remembered = loadPref(`localclaw.activeTab.${next}`);
-    const back = remembered && openTabs.includes(remembered) ? list.find((c) => c.id === remembered && (c.mode ?? "code") === next) : undefined;
-    const latest = back ?? [...list].filter((c) => (c.mode ?? "code") === next).sort((a, b) => b.updatedAt - a.updatedAt)[0];
-    if (latest) setActiveId(latest.id);
-    else create(next === "code" ? settings.defaultDir || null : null, conv!.model, next);
+    const openHere = openTabs.filter((id) => list.some((c) => c.id === id && (c.mode ?? "code") === next));
+    const target = remembered && openHere.includes(remembered) ? remembered : openHere[openHere.length - 1];
+    if (target) {
+      setActiveId(target);
+      setHome(false);
+      return;
+    }
+    setHomeMode(next);
+    setHome(true);
+    savePref("localclaw.mode", next);
   }
 
   async function pickFolder() {
@@ -522,6 +532,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
     if (next) setActiveId(next);
     else {
       setShowSettings(null);
+      setHomeMode(mode);
       setHome(true);
     }
   }
@@ -836,12 +847,19 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
                 projects={projectSummaries}
                 busyIds={busyIds}
                 onOpenSession={openSession}
-                onNewSession={() => create(mode === "code" ? settings.defaultDir || null : null, conv.model, mode)}
+                onNewSession={() => create(mode === "code" ? ((conv.mode ?? "code") === "code" && conv.cwd) || settings.defaultDir || null : null, conv.model, mode)}
                 onOpenProject={openInProject}
                 onNewProject={canCreate ? () => setNewProject(true) : undefined}
                 onOpenFolder={canCreate ? () => void pickFolder() : undefined}
                 onOpenSettings={() => setShowSettings("preferences")}
                 onOpenHelp={() => window.open("https://github.com/tahmidly/firecave#readme", "_blank", "noopener")}
+                onOpenInBackground={(id) => setOpenTabs((t) => (t.includes(id) ? t : [...t, id]))}
+                onRename={(id, title) => update(id, (c) => ({ ...c, title }), false)}
+                onDelete={(id) => {
+                  if (id === activeId) quietPick.current = true; // stay on Home
+                  setOpenTabs((t) => t.filter((x) => x !== id));
+                  remove(id);
+                }}
               />
             </div>
           ) : showProjects && !showSettings ? (
