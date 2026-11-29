@@ -305,29 +305,7 @@ export function Composer(p: Props) {
           {/* Selectors: agent-like permission mode, model, thinking variant, project. */}
           <div className="oc-composer-controls me-3 ms-1 h-full min-w-0 flex-1 overflow-x-auto overscroll-x-contain">
             <div className="flex h-full w-max min-w-full items-center gap-0.5">
-              {p.mode === "code" && (
-                <DropdownMenu>
-                  <TipChip tip="Choose permission mode">
-                    <TooltipTrigger render={<DropdownMenuTrigger className={cn(chip, "max-w-[220px]")} />}>
-                      <span className="truncate leading-5">{perm.label}</span>
-                      <Chevron />
-                    </TooltipTrigger>
-                  </TipChip>
-                  <DropdownMenuContent align="start" side="top" sideOffset={8} className="w-60">
-                    <DropdownMenuGroup>
-                      <DropdownMenuLabel>Permissions</DropdownMenuLabel>
-                      <DropdownMenuRadioGroup value={p.permission} onValueChange={p.onPermission}>
-                        {PERMISSION_MODES.map((m) => (
-                          <DropdownMenuRadioItem key={m.id} value={m.id}>
-                            <Option label={m.label} hint={m.hint} />
-                          </DropdownMenuRadioItem>
-                        ))}
-                      </DropdownMenuRadioGroup>
-                    </DropdownMenuGroup>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )}
-
+              {/* Permission mode lives in Settings → Preferences. */}
               <DropdownMenu>
                 <TipChip tip="Choose model">
                   <TooltipTrigger render={<DropdownMenuTrigger className={cn(chip, "max-w-[280px] justify-start")} />}>
