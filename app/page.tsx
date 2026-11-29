@@ -1029,10 +1029,47 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
                 <header data-slot="session-header" className="flex h-12 shrink-0 items-center pr-3 pl-2.5">
                   <div className="flex min-w-0 flex-1 items-center text-[13px] leading-4 tracking-[-0.04px]">
                     {/* opencode's location trigger: 28px row, 6px inset, 8px between the avatar and the name. */}
-                    <span className="flex h-7 shrink-0 items-center gap-2 rounded-[6px] px-1.5 text-muted-foreground">
-                      {project ? <ProjectAvatar name={project} /> : <EmptyAvatar />}
-                      <span className="shrink-0">{project ?? (mode === "chat" ? "Chat" : "No project")}</span>
-                    </span>
+                    {mode === "code" ? (
+                      // Change the project from here (opencode): recent folders, open another, or none.
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          title={conv.cwd ?? "Choose the folder Claude works in"}
+                          className="flex h-7 shrink-0 items-center gap-2 rounded-[6px] px-1.5 text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring data-[popup-open]:bg-accent data-[popup-open]:text-foreground"
+                        >
+                          {project ? <ProjectAvatar name={project} /> : <EmptyAvatar />}
+                          <span className="shrink-0">{project ?? "No project"}</span>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="start" className="w-72 max-w-[calc(100vw-16px)]">
+                          {recent.filter((r) => r !== conv.cwd).length > 0 && (
+                            <>
+                              {recent
+                                .filter((r) => r !== conv.cwd)
+                                .map((r) => (
+                                  <DropdownMenuItem key={r} title={r} onClick={() => setFolder(r)}>
+                                    <ProjectAvatar name={r.split(/[\\/]/).pop() ?? r} />
+                                    <span className="min-w-0 flex-1 truncate">{r.split(/[\\/]/).pop()}</span>
+                                    <span className="max-w-32 truncate text-[11px] text-faint">{r}</span>
+                                  </DropdownMenuItem>
+                                ))}
+                              <DropdownMenuSeparator />
+                            </>
+                          )}
+                          <DropdownMenuItem onClick={() => void pickFolder()}>
+                            <Icon name="folder-add-left" /> Open folder…
+                          </DropdownMenuItem>
+                          {conv.cwd && (
+                            <DropdownMenuItem onClick={() => setFolder(null)}>
+                              <Icon name="close" /> No project
+                            </DropdownMenuItem>
+                          )}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    ) : (
+                      <span className="flex h-7 shrink-0 items-center gap-2 rounded-[6px] px-1.5 text-muted-foreground">
+                        <EmptyAvatar />
+                        <span className="shrink-0">Chat</span>
+                      </span>
+                    )}
                     {/* 8px of visible space each side: the location pads 6px, the title 4px. */}
                     <span className="mr-[3.5px] ml-[1.5px] shrink-0 text-faint" aria-hidden>/</span>
                     {renaming !== null ? (

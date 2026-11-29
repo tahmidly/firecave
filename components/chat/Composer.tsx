@@ -413,14 +413,6 @@ export function Composer(p: Props) {
                 </DropdownMenu>
               )}
 
-              {p.mode === "code" && (
-                <TipChip tip={p.cwd ?? "Choose the folder Claude works in"}>
-                  <TooltipTrigger render={<button type="button" onClick={p.onPickFolder} className={cn(chip, "max-w-[200px]", p.cwd && "text-foreground")} />}>
-                    <Icon name="folder" className={cn("shrink-0", p.cwd ? "text-muted-foreground" : "text-faint")} />
-                    <span className="truncate leading-5">{p.cwd ? p.cwd.split(/[\\/]/).pop() : "Select project"}</span>
-                  </TooltipTrigger>
-                </TipChip>
-              )}
             </div>
           </div>
 
