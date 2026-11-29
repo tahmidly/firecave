@@ -83,6 +83,8 @@ interface Props {
   extra?: React.ReactNode;
   /** Plan usage window (Claude Code's 5-hour limit), shown as a small ring + percentage left of send/stop. */
   limit?: Limit | null;
+  /** Project switcher chip, shown in the toolbar after the model and effort (Code mode). */
+  project?: React.ReactNode;
 }
 
 
@@ -349,7 +351,7 @@ export function Composer(p: Props) {
                 </DropdownMenu>
               )}
 
-
+              {p.mode === "code" && p.project}
             </div>
           </div>
 

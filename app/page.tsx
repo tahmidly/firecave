@@ -624,6 +624,9 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
     };
   })();
 
+  // Folders used in earlier sessions, most recent first (project picker).
+  const recent = [...new Set([...list].sort((a, b) => b.updatedAt - a.updatedAt).map((c) => c.cwd).filter((c): c is string => !!c))].slice(0, 8);
+
   const composer = (
     <Composer
       className={empty && !mobile ? "max-w-none px-0 pb-0" : undefined}
@@ -654,11 +657,10 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
       effort={conv.effort ?? "default"}
       onEffort={(e) => update(conv.id, (c) => ({ ...c, effort: e as Effort }))}
       limit={fiveHour}
+      project={<ProjectPicker inline cwd={conv.cwd} recent={recent} onPick={setFolder} onBrowse={pickFolder} onNone={() => setFolder(null)} />}
     />
   );
 
-  // Folders used in earlier sessions, most recent first (for the new-session project picker).
-  const recent = [...new Set([...list].sort((a, b) => b.updatedAt - a.updatedAt).map((c) => c.cwd).filter((c): c is string => !!c))].slice(0, 8);
 
   const usage = conv.stats;
   const project = conv.cwd ? (conv.cwd.split(/[\\/]/).pop() ?? conv.cwd) : null;
@@ -1103,7 +1105,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
                       <Wordmark className="mb-9 w-[560px] max-w-[70%] text-layer-4 dark:text-layer-3" />
                       <div className="w-full max-w-[880px]">
                         {composer}
-                        {mode === "code" && <ProjectPicker cwd={conv.cwd} recent={recent} onPick={setFolder} onBrowse={pickFolder} onNone={() => setFolder(null)} />}
+
                       </div>
                     </div>
                   ) : (
@@ -1123,12 +1125,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
                 )}
 
                 {!empty && composer}
-                {!empty && mode === "code" && (
-                  // Project switcher under the composer (opencode's location row), in every Code session.
-                  <div className="mx-auto -mt-2 w-full max-w-[744px] px-3 pb-2">
-                    <ProjectPicker cwd={conv.cwd} recent={recent} onPick={setFolder} onBrowse={pickFolder} onNone={() => setFolder(null)} />
-                  </div>
-                )}
+
               </div>
 
               {(mode === "code" || panelRequest) && panel && !empty && (

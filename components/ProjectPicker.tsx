@@ -19,18 +19,26 @@ interface Props {
 const base = folderName;
 
 /** opencode-style project row under the composer: "[D] Desktop ⌄" on the left, the full path on the right. */
-export function ProjectPicker({ cwd, recent, onPick, onBrowse, onNone, mobile = false }: Props) {
+export function ProjectPicker({ cwd, recent, onPick, onBrowse, onNone, mobile = false, inline = false }: Props & { inline?: boolean }) {
   const name = cwd ? base(cwd) : "No project";
   const item = mobile ? "min-h-10 text-[14px]" : undefined;
-  return (
-    <div className={cn("flex items-center justify-between gap-4 px-3 pt-2 text-[13px] leading-4", mobile && "gap-3 pt-1")}>
+  const menu = (
       <DropdownMenu>
-        <DropdownMenuTrigger className={cn(mobile ? "h-10 text-[14px]" : "h-7", "oc-row -ml-1.5 flex min-w-0 items-center gap-1.5 rounded-[6px] px-1.5 font-medium text-foreground outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring")}>
+        <DropdownMenuTrigger
+          title={cwd ?? "Choose the folder Claude works in"}
+          className={cn(
+            inline
+              ? // A composer toolbar chip: 28px, 13px, muted until hovered (like the model and effort chips).
+                "inline-flex h-7 min-w-0 max-w-[200px] shrink-0 items-center gap-1.5 rounded-[6px] px-2 text-[13px] font-[440] text-muted-foreground hover:bg-accent hover:text-foreground data-[popup-open]:bg-accent data-[popup-open]:text-foreground"
+              : cn(mobile ? "h-10 text-[14px]" : "h-7", "oc-row -ml-1.5 flex min-w-0 items-center gap-1.5 rounded-[6px] px-1.5 font-medium text-foreground"),
+            "outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+          )}
+        >
           {cwd ? <ProjectAvatar name={name} /> : <EmptyAvatar />}
           <span className="truncate">{name}</span>
           <Icon name="chevron-down" className="shrink-0 text-icon-muted" />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-72 max-w-[calc(100vw-16px)]">
+        <DropdownMenuContent align="start" side={inline ? "top" : undefined} sideOffset={inline ? 8 : undefined} className="w-72 max-w-[calc(100vw-16px)]">
           {recent.length > 0 && (
             <DropdownMenuGroup>
               <DropdownMenuLabel>Recent projects</DropdownMenuLabel>
@@ -54,6 +62,7 @@ export function ProjectPicker({ cwd, recent, onPick, onBrowse, onNone, mobile = 
           )}
         </DropdownMenuContent>
       </DropdownMenu>
-    </div>
   );
+  if (inline) return menu;
+  return <div className={cn("flex items-center justify-between gap-4 px-3 pt-2 text-[13px] leading-4", mobile && "gap-3 pt-1")}>{menu}</div>;
 }
