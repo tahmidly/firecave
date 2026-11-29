@@ -314,6 +314,8 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
 
   /** Startup is decided once the sessions load: until then (and for the Home pick) the active session is not a tab. */
   const started = useRef(false);
+  /** Nothing is drawn until startup has picked the screen (restored tab or Home), so the last session never flashes. */
+  const [booted, setBooted] = useState(false);
   const quietPick = useRef(false);
 
   useEffect(() => {
@@ -343,6 +345,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   useEffect(() => {
     if (!loaded || started.current) return;
     started.current = true;
+    setBooted(true);
     const read = loadPref;
     const view = read("localclaw.view");
     const lastMode = read("localclaw.mode") === "chat" ? "chat" : "code";
@@ -520,7 +523,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   const busyHere = !!conv && busyIds.includes(conv.id);
   const busyElsewhere = busyHere && !running;
 
-  if (!loaded || !conv) return <div className="h-screen bg-background" />;
+  if (!loaded || !conv || !booted) return <div className="h-screen bg-deep" />;
 
   const lastIdx = conv.messages.length - 1;
   const empty = conv.messages.length === 0;
