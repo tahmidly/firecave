@@ -152,6 +152,8 @@ export interface Conversation {
   mode?: AppMode;
   effort?: Effort;
   sessionId?: string;
+  /** Pinned to the sidebar's Starred section */
+  starred?: boolean;
   /** Context size of the last turn and total cost so far, from the CLI's result events */
   stats?: {
     tokens: number;

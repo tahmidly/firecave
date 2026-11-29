@@ -22,6 +22,17 @@ export function useTheme() {
     setTheme(dark ? "dark" : "light");
     setAccentState(document.documentElement.getAttribute("data-accent") === "purple" ? "purple" : "fire");
     void getApi()?.setWindowTheme?.(dark);
+    // Zooming (Ctrl +/−) resizes the page: re-send so the native window controls rescale with it.
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const onResize = () => {
+      clearTimeout(t);
+      t = setTimeout(() => void getApi()?.setWindowTheme?.(document.documentElement.classList.contains("dark")), 150);
+    };
+    window.addEventListener("resize", onResize);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener("resize", onResize);
+    };
   }, []);
 
   // Cloud sync wrote a theme picked on another computer: show it, without announcing it as a local change.

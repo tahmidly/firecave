@@ -29,6 +29,9 @@ function open(): DatabaseSync {
       value TEXT NOT NULL
     );
   `);
+  // Added later: per-session extras (mode, provider, effort, stats, starred) as JSON.
+  const cols = db.prepare("PRAGMA table_info(conversations)").all() as unknown as { name: string }[];
+  if (!cols.some((c) => c.name === "meta")) db.exec("ALTER TABLE conversations ADD COLUMN meta TEXT");
   return db;
 }
 
@@ -40,6 +43,20 @@ interface Row {
   session_id: string | null;
   updated_at: number;
   messages: string;
+  meta: string | null;
+}
+
+/** Conversation fields kept in the meta column. */
+const META_KEYS = ["mode", "provider", "effort", "stats", "starred"] as const;
+
+function parseMeta(raw: string | null): Partial<Conversation> {
+  if (!raw) return {};
+  try {
+    const m = JSON.parse(raw) as Record<string, unknown>;
+    return Object.fromEntries(META_KEYS.filter((k) => m[k] !== undefined).map((k) => [k, m[k]])) as Partial<Conversation>;
+  } catch {
+    return {};
+  }
 }
 
 export function listConversations(): Conversation[] {
@@ -52,18 +69,19 @@ export function listConversations(): Conversation[] {
     sessionId: r.session_id ?? undefined,
     updatedAt: r.updated_at,
     messages: JSON.parse(r.messages),
+    ...parseMeta(r.meta),
   }));
 }
 
 export function saveConversation(c: Conversation): void {
   open()
     .prepare(
-      `INSERT INTO conversations (id, title, cwd, model, session_id, updated_at, messages)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO conversations (id, title, cwd, model, session_id, updated_at, messages, meta)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET title=excluded.title, cwd=excluded.cwd, model=excluded.model,
-         session_id=excluded.session_id, updated_at=excluded.updated_at, messages=excluded.messages`,
+         session_id=excluded.session_id, updated_at=excluded.updated_at, messages=excluded.messages, meta=excluded.meta`,
     )
-    .run(c.id, c.title, c.cwd, c.model, c.sessionId ?? null, c.updatedAt, JSON.stringify(c.messages));
+    .run(c.id, c.title, c.cwd, c.model, c.sessionId ?? null, c.updatedAt, JSON.stringify(c.messages), JSON.stringify(Object.fromEntries(META_KEYS.map((k) => [k, c[k]]))));
 }
 
 export function deleteConversation(id: string): void {

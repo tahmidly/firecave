@@ -63,6 +63,8 @@ export function TitleBar(p: Props) {
   return (
     <header
       data-slot="titlebar"
+      // Match the native window controls exactly (Windows reports their height; it changes with zoom and DPI).
+      style={p.nativeControls && p.platform !== "darwin" ? { height: "env(titlebar-area-height, 40px)" } : undefined}
       className={cn(
         "relative flex h-10 shrink-0 select-none items-center gap-1.5 bg-deep pl-2 [-webkit-app-region:drag]",
         !p.nativeControls ? "pr-3" : p.platform === "darwin" ? "pl-[84px] pr-3" : "pr-[150px]",

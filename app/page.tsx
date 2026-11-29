@@ -16,6 +16,7 @@ import { TitleBar } from "@/components/TitleBar";
 import { Wordmark } from "@/components/Wordmark";
 import { ProjectPicker } from "@/components/ProjectPicker";
 import { NewProjectDialog } from "@/components/NewProjectDialog";
+import { ProjectsPage, type ProjectSummary } from "@/components/ProjectsPage";
 import { ResizeHandle, usePaneWidth } from "@/components/ResizeHandle";
 import { Composer } from "@/components/chat/Composer";
 import { Message } from "@/components/chat/Message";
@@ -77,7 +78,14 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   const [busyIds, setBusyIds] = useState<string[]>([]);
   const [log, setLog] = useState<string[]>([]);
   const [panel, setPanel] = useState(true);
-  const [showSettings, setShowSettings] = useState<SettingsPageId | null>(null);
+  const [showSettings, setShowSettingsRaw] = useState<SettingsPageId | null>(null);
+  /** The Projects page (Code mode) is showing in place of the session. */
+  const [showProjects, setShowProjects] = useState(false);
+  /** Any navigation (settings, a session, a new session) also leaves the Projects page. */
+  const setShowSettings = (v: SettingsPageId | null) => {
+    setShowProjects(false);
+    setShowSettingsRaw(v);
+  };
   const [sidebar, setSidebar] = useState(false);
   /** Bumped by the titlebar search button: opens the sidebar with its search field focused. */
   const [searchRequest, setSearchRequest] = useState(0);
@@ -485,22 +493,51 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
     setShowSettings(null);
   };
 
-  /** Sidebar Projects section (Code mode). Folder pickers and project creation only exist on the desktop. */
-  const projectProps =
-    mode === "code"
-      ? {
-          projects: true,
-          onProjectSession: (dir: string) => {
-            if (running) return;
-            setFolder(dir);
-            setShowSettings(null);
+  /** Project folders from earlier Code sessions, most recently used first (Projects page). */
+  const projectSummaries: ProjectSummary[] = (() => {
+    const m = new Map<string, ProjectSummary>();
+    for (const c of list) {
+      if (!c.cwd || (c.mode ?? "code") !== "code") continue;
+      const p = m.get(c.cwd) ?? { dir: c.cwd, count: 0, last: 0, running: false };
+      p.last = Math.max(p.last, c.updatedAt);
+      if (c.messages.length > 0) p.count++;
+      if (busyIds.includes(c.id)) p.running = true;
+      m.set(c.cwd, p);
+    }
+    return [...m.values()].sort((a, b) => b.last - a.last);
+  })();
+
+  const openInProject = (dir: string) => {
+    if (running) return;
+    setFolder(dir);
+    setShowSettings(null);
+  };
+  const canCreate = !!api?.projectCreate;
+  const projectsPage = (
+    <ProjectsPage
+      mobile={mobile}
+      projects={projectSummaries}
+      onOpen={openInProject}
+      onNewProject={canCreate ? () => setNewProject(true) : undefined}
+      onOpenFolder={canCreate ? () => void pickFolder().then(() => setShowSettings(null)) : undefined}
+      onReveal={api?.projectReveal ? (dir: string) => void api.projectReveal!(dir).catch((e: unknown) => setLog((l) => [...l, String(e)])) : undefined}
+      onBack={() => setShowProjects(false)}
+    />
+  );
+
+  /** Sidebar extras: the Projects nav row (Code mode only) and starring. */
+  const sidebarProps = {
+    onProjects:
+      mode === "code"
+        ? () => {
+            setShowSettingsRaw(null);
+            setShowProjects(true);
             setDrawer(false);
-          },
-          onNewProject: api?.projectCreate ? () => setNewProject(true) : undefined,
-          onOpenFolder: api?.projectCreate ? () => void pickFolder() : undefined,
-          onRevealProject: api?.projectReveal ? (dir: string) => void api.projectReveal!(dir).catch((e: unknown) => setLog((l) => [...l, String(e)])) : undefined,
-        }
-      : {};
+          }
+        : undefined,
+    projectsOpen: showProjects,
+    onStar: (id: string, starred: boolean) => update(id, (c) => ({ ...c, starred: starred || undefined }), false),
+  };
 
   const newProjectDialog = (
     <NewProjectDialog
@@ -522,7 +559,9 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
       <TooltipProvider delay={300}>
         {/* Phone layout: full-bleed session, 48px header, composer pinned to the bottom above the safe area. */}
         <div data-layout="mobile" className="flex h-[var(--app-height,100dvh)] flex-col overflow-hidden bg-background text-foreground">
-          {showSettings ? (
+          {showProjects && !showSettings ? (
+            <div className="flex min-h-0 flex-1 flex-col bg-deep pt-safe pr-safe pb-safe pl-safe">{projectsPage}</div>
+          ) : showSettings ? (
             <div className="flex min-h-0 flex-1 flex-col bg-deep pt-safe pr-safe pb-safe pl-safe">
               <SettingsPage
                 key={showSettings}
@@ -595,7 +634,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
           <MobileDrawer side="left" open={drawer} onOpenChange={setDrawer} label="Sessions">
             <Sidebar
               mobile
-              {...projectProps}
+              {...sidebarProps}
               list={list.filter((c) => (c.mode ?? "code") === mode)}
               activeId={activeId}
               busy={running}
@@ -677,7 +716,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
           {sidebar && (
             <div className="fixed inset-0 z-40 flex bg-deep md:static md:z-auto md:-mb-2 md:-ml-2 md:bg-transparent">
               <Sidebar
-                {...projectProps}
+                {...sidebarProps}
                 list={list.filter((c) => (c.mode ?? "code") === mode)}
                 activeId={activeId}
                 busy={running}
@@ -708,7 +747,9 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
             </div>
           )}
 
-          {showSettings ? (
+          {showProjects && !showSettings ? (
+            <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-[10px] bg-background shadow-raised">{projectsPage}</div>
+          ) : showSettings ? (
             <SettingsPage
               key={showSettings}
               initial={showSettings}

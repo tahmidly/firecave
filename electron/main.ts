@@ -469,7 +469,9 @@ app.whenReady().then(async () => {
     if (!win || process.platform !== "win32") return;
     win.setBackgroundColor(dark ? "#080808" : "#fafafa");
     // Opaque colour on purpose: a fully transparent overlay colour makes Electron close the window.
-    win.setTitleBarOverlay({ color: dark ? "#080808" : "#fafafa", symbolColor: dark ? "#aeaeae" : "#5c5c5c", height: 40 });
+    // The title bar is 40 CSS px; scale the native controls with the page zoom so they never cut into the panels.
+    const height = Math.max(24, Math.round(40 * win.webContents.getZoomFactor()));
+    win.setTitleBarOverlay({ color: dark ? "#080808" : "#fafafa", symbolColor: dark ? "#aeaeae" : "#5c5c5c", height });
   });
 
   // Remote-control management is desktop-only (IPC), never reachable over HTTP.

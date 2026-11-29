@@ -166,8 +166,9 @@ export function useConversations(defaults: { cwd: string | null; model: string }
   }, [loaded, resync, upsertIncoming, dropIncoming]);
 
   const update = useCallback(
-    (id: string, fn: (c: Conversation) => Conversation) => {
-      setList((prev) => prev.map((c) => (c.id === id ? { ...fn(c), updatedAt: Date.now() } : c)));
+    /** touch=false keeps the session's place in Recents (e.g. starring). */
+    (id: string, fn: (c: Conversation) => Conversation, touch = true) => {
+      setList((prev) => prev.map((c) => (c.id === id ? { ...fn(c), updatedAt: touch ? Date.now() : c.updatedAt } : c)));
       markDirty(id);
     },
     [markDirty],
