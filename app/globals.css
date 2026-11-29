@@ -375,7 +375,8 @@
   body {
     height: 100%;
     @apply bg-deep text-foreground font-sans antialiased;
-    font-size: 14px;
+    /* opencode's <body>: 13px, weight 440 (html line-height 150%). Larger text sets its own size. */
+    font-size: 13px;
     font-weight: 440;
     line-height: 150%;
     font-variant-numeric: tabular-nums;
@@ -559,6 +560,26 @@
 .oc-row:active,
 .oc-row[data-state="pressed"],
 .oc-row[data-popup-open] { --row-overlay: var(--pressed); }
+
+/* opencode's titlebar tab separators: a 1.5 x 12px bar centred in the 6px gap before each inactive tab, hidden next to
+   the active tab and around a hovered one. */
+.oc-tab-slot { --tab-separator: var(--layer-3); }
+.dark .oc-tab-slot { --tab-separator: var(--layer-2); }
+.oc-tab-slot:not(:first-child):not(:has(> [data-active="true"]))::before {
+  content: "";
+  position: absolute;
+  top: 8px;
+  left: -3.75px;
+  width: 1.5px;
+  height: 12px;
+  border-radius: 9999px;
+  background: var(--tab-separator);
+}
+.oc-tab-slot:has(> [data-active="true"]) + .oc-tab-slot::before,
+.oc-tab-slot:not(:has(> [data-active="true"])):has(> .oc-tab:hover)::before,
+.oc-tab-slot:not(:has(> [data-active="true"])):has(> .oc-tab:hover) + .oc-tab-slot::before {
+  display: none;
+}
 
 /* Busy indicator used on tabs and rows (a small ring with a moving head). */
 .oc-activity {

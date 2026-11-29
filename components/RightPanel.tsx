@@ -8,9 +8,17 @@ import { Icon, type IconName } from "@/components/Icon";
 import { Keybind } from "@/components/shell/Hint";
 import { IconButton } from "@/components/shell/IconButton";
 import { cn } from "@/lib/utils";
-import { BrowserView } from "@/components/BrowserView";
+import { BrowserView, type BrowserPage } from "@/components/BrowserView";
+import { TerminalView } from "@/components/TerminalView";
 
-export type PanelTab = "files" | "changes" | "activity" | "context" | "browser";
+/** Claude plan usage windows from the CLI (utilization 0–1, resetsAt in Unix seconds). */
+export interface PlanLimits {
+  at: number;
+  status?: string;
+  windows: Record<string, { utilization?: number; resetsAt?: number; status?: string }>;
+}
+
+export type PanelTab = "files" | "changes" | "activity" | "context" | "browser" | "terminal";
 type Tab = PanelTab;
 
 const EDIT_TOOLS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
@@ -101,7 +109,11 @@ export function RightPanel({
   width = 320,
   request,
   mobile = false,
+  maxWidth,
 }: {
+  maxWidth?: string;
+  /** Accepted for compatibility; plan limits now show by the composer. */
+  limits?: PlanLimits | null;
   conv: Conversation;
   running: boolean;
   onClose: () => void;
@@ -142,7 +154,8 @@ export function RightPanel({
 
   const kinds: Record<Tab, { label: string; icon: IconName; keys: string }> = {
     changes: { label: changes.length ? `Review (${changes.length})` : "Review", icon: "review", keys: "R" },
-    activity: { label: "Terminal", icon: "terminal", keys: "T" },
+    terminal: { label: "Terminal", icon: "terminal", keys: "T" },
+    activity: { label: "Commands", icon: "terminal", keys: "" },
     browser: { label: "Browser", icon: "globe", keys: "B" },
     files: { label: "Open file", icon: "folder", keys: "P" },
     context: { label: "Context", icon: "status", keys: "C" },
@@ -178,7 +191,7 @@ export function RightPanel({
       if (!(e.ctrlKey && e.altKey)) return;
       const k = e.key.toLowerCase();
       if (k === "r") openKind("changes");
-      else if (k === "t") openKind("activity");
+      else if (k === "t") openKind("terminal");
       else if (k === "p") openKind("files");
       else if (k === "b") openKind("browser");
       else if (k === "c") openKind("context");
@@ -201,73 +214,118 @@ export function RightPanel({
     setCurrent((c) => Math.max(0, c >= i ? c - 1 : c));
   };
 
+  // The browser tab is labelled with its page's title and favicon, as in opencode.
+  const [page, setPage] = useState<BrowserPage | null>(null);
+  const usage = conv.stats?.contextWindow ? Math.round((conv.stats.tokens / conv.stats.contextWindow) * 100) : 0;
+
+  const tabLabel = (k: Tab | "new") => {
+    if (k === "new") return <span className="min-w-0 truncate">New tab</span>;
+    if (k === "context")
+      return (
+        <span className="flex min-w-0 items-center gap-2">
+          <UsageRing percent={usage} />
+          <span className="min-w-0 truncate">{kinds.context.label}</span>
+        </span>
+      );
+    if (k === "browser")
+      return (
+        <span className="flex min-w-0 items-center gap-1.5">
+          {page?.favicon ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={page.favicon} alt="" className="pointer-events-none size-4 shrink-0 object-contain" />
+          ) : (
+            <Icon name="globe" className="shrink-0" />
+          )}
+          <span className="max-w-40 min-w-0 truncate">{page?.title || kinds.browser.label}</span>
+        </span>
+      );
+    return (
+      <span className="flex min-w-0 items-center gap-2">
+        <Icon name={kinds[k].icon} className="shrink-0" />
+        <span className="min-w-0 truncate">{kinds[k].label}</span>
+      </span>
+    );
+  };
+
   return (
     <aside
       data-slot="side-panel"
-      style={mobile ? undefined : { width }}
+      style={mobile ? undefined : { width, maxWidth }}
       className={mobile ? "flex min-h-0 w-full flex-1 flex-col overflow-hidden" : "hidden shrink-0 flex-col overflow-hidden rounded-[10px] bg-background shadow-raised lg:flex"}
     >
-      <div data-drawer-handle={mobile || undefined} className={cn("flex shrink-0 items-center gap-1.5 border-b border-border-muted", mobile ? "h-12 pr-1 pl-2" : "h-11 px-2")}>
-        <div className={cn("flex items-center gap-1.5", mobile && "no-scrollbar min-w-0 flex-1 overflow-x-auto")}>
-        {tabs.map((k, i) => (
-          <div
-            key={i}
-            onClick={() => setCurrent(i)}
-            role="tab"
-            aria-selected={i === current}
-            data-state={i === current ? "pressed" : undefined}
-            onAuxClick={(e) => {
-              if (e.button !== 1) return;
-              e.preventDefault();
-              close(i);
-            }}
-            className={cn(
-              "oc-row group flex min-w-0 max-w-40 items-center gap-1.5 rounded-[6px] pl-1.5 pr-1 font-medium",
-              mobile ? "h-10 shrink-0 pl-2.5 text-[14px]" : "h-7 text-[13px]",
-              i === current ? "text-foreground" : "text-faint hover:text-foreground",
-            )}
-          >
-            {k !== "new" && <Icon name={kinds[k].icon} className="shrink-0" />}
-            <span className="truncate">{k === "new" ? "New tab" : kinds[k].label}</span>
+      {/* opencode session-review-v2-tabs-bar: 48px strip, 12px start inset, 8px gaps, 0.5px border-base divider. */}
+      <div data-drawer-handle={mobile || undefined} className={cn("flex shrink-0 items-center gap-2 border-b-[0.5px] border-border pl-3", mobile ? "h-14 pr-1" : "h-12 pr-3")}>
+        <div role="tablist" className="no-scrollbar flex h-full min-w-0 flex-1 items-center gap-2 overflow-x-auto">
+          {tabs.map((k, i) => {
+            const active = i === current;
+            return (
+              <div
+                key={i}
+                onClick={() => setCurrent(i)}
+                role="tab"
+                aria-selected={active}
+                data-state={active ? "pressed" : undefined}
+                title={k === "browser" ? (page?.title ?? kinds.browser.label) : undefined}
+                onAuxClick={(e) => {
+                  if (e.button !== 1) return;
+                  e.preventDefault();
+                  close(i);
+                }}
+                // opencode tabs-trigger-wrapper (side panel): 28px pill, 10px start / 4px end padding, 6px radius,
+                // 13px/16px weight 440, muted until selected, selected fill bg-layer-02.
+                className={cn(
+                  "group flex cursor-default items-center gap-2 rounded-[6px] pr-1 pl-2.5 font-[440] tracking-[-0.04px] whitespace-nowrap select-none transition-colors duration-[120ms]",
+                  // Like browser tabs: natural width while they fit, then the longest titles truncate first.
+                  mobile ? "h-10 shrink-0 text-[14px] leading-5" : "h-7 min-w-[72px] max-w-max flex-[1_1_0] text-[13px] leading-4",
+                  active ? "bg-layer-2 text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                )}
+              >
+                {tabLabel(k)}
+                <IconButton
+                  size="small"
+                  aria-label="Close tab"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    close(i);
+                  }}
+                  className={cn(mobile ? "size-8" : !active && "opacity-0 group-hover:opacity-100 focus-visible:opacity-100")}
+                >
+                  <Icon name="close" />
+                </IconButton>
+              </div>
+            );
+          })}
+          <div className="sticky end-0 z-10 flex h-full shrink-0 items-center bg-background">
             <IconButton
-              size="small"
-              aria-label="Close tab"
-              onClick={(e) => {
-                e.stopPropagation();
-                close(i);
+              aria-label="New tab"
+              title="New tab"
+              className={cn(mobile && "size-10")}
+              onClick={() => {
+                setTabs((t) => [...t, "new"]);
+                setCurrent(tabs.length);
               }}
-              className={cn(mobile ? "size-8" : i !== current && "opacity-0 group-hover:opacity-100 focus-visible:opacity-100")}
             >
-              <Icon name="close" size={14} />
+              <Icon name="plus" />
             </IconButton>
           </div>
-        ))}
-        <IconButton
-          aria-label="New tab"
-          className={cn(mobile && "size-10")}
-          onClick={() => {
-            setTabs((t) => [...t, "new"]);
-            setCurrent(tabs.length);
-          }}
-        >
-          <Icon name="plus" />
-        </IconButton>
         </div>
-        {mobile ? (
-          <IconButton aria-label="Close panel" onClick={onClose} className="ml-auto size-10">
-            <Icon name="close" size={20} />
-          </IconButton>
-        ) : (
-          <IconButton aria-label="Hide panel" onClick={onClose} className="ml-auto">
-            <Icon name="layout-right-full" />
-          </IconButton>
-        )}
+        <div className="flex shrink-0 items-center gap-2">
+          {mobile ? (
+            <IconButton aria-label="Close panel" onClick={onClose} className="size-10">
+              <Icon name="close" size={20} />
+            </IconButton>
+          ) : (
+            <IconButton aria-label="Hide panel" title="Hide panel" onClick={onClose}>
+              <Icon name="layout-right-full" />
+            </IconButton>
+          )}
+        </div>
       </div>
       {tab === "new" && (
         // opencode's new-tab launcher (side-region.tsx LauncherRow): 41px rows, hairline border, layer-01 fill.
         <div className="min-h-0 flex-1 overflow-y-auto px-6">
           <div className="mx-auto flex max-w-[560px] flex-col gap-3 pt-12 pb-10">
-            {(["changes", "browser", "activity", "files", ...(mobile ? ["context"] : [])] as Tab[]).map((k) => (
+            {(["changes", "browser", "terminal", "files", ...(mobile ? ["activity", "context"] : [])] as Tab[]).map((k) => (
               <button
                 key={k}
                 type="button"
@@ -297,11 +355,21 @@ export function RightPanel({
       )}
       {tab === "browser" && (
         <div className="flex min-h-0 flex-1 flex-col">
-          <BrowserView mobile={mobile} />
+          <BrowserView mobile={mobile} onTitle={setPage} />
         </div>
       )}
-      <div className={cn("min-h-0 flex-1 overflow-y-auto p-2", mobile && "overscroll-contain", (tab === "new" || tab === "browser") && "hidden")}>
-        {tab === "context" && <ContextView conv={conv} />}
+      {/* The shell keeps running while you look at other tabs; it ends when its tab is closed. */}
+      {tabs.includes("terminal") && (
+        <div className={cn("min-h-0 flex-1 flex-col", tab === "terminal" ? "flex" : "hidden")}>
+          <TerminalView cwd={conv.cwd} mobile={mobile} />
+        </div>
+      )}
+      {tab === "context" && (
+        <div data-scrollable className={cn("min-h-0 flex-1 overflow-y-auto", mobile && "overscroll-contain")}>
+          <ContextView conv={conv} />
+        </div>
+      )}
+      <div className={cn("min-h-0 flex-1 overflow-y-auto p-2", mobile && "overscroll-contain", (tab === "new" || tab === "browser" || tab === "context" || tab === "terminal") && "hidden")}>
         {tab === "files" &&
           (conv.cwd ? (
             <>
@@ -369,13 +437,30 @@ export function RightPanel({
   );
 }
 
-/** opencode-style context sheet: label over value, one per line. */
+/** opencode ProgressCircle "indicator" as drawn in the Context tab: 16px, 2px stroke, layer-04 track, icon-base arc. */
+function UsageRing({ percent }: { percent: number }) {
+  const r = 7;
+  const c = 2 * Math.PI * r;
+  const p = Math.max(0, Math.min(100, percent || 0));
+  return (
+    <svg width={16} height={16} viewBox="0 0 16 16" fill="none" aria-hidden className="block shrink-0 -rotate-90">
+      <circle cx={8} cy={8} r={r} strokeWidth={2} stroke="var(--layer-4)" />
+      <circle cx={8} cy={8} r={r} strokeWidth={2} stroke="var(--icon)" strokeDasharray={c} strokeDashoffset={c * (1 - p / 100)} className="transition-[stroke-dashoffset] duration-[350ms]" />
+    </svg>
+  );
+}
+
+// opencode's context formatter: luxon DATETIME_MED fields ("Nov 29, 2026, 11:33 PM") and USD currency.
+const DATE_TIME = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "numeric" });
+const USD = new Intl.NumberFormat(undefined, { style: "currency", currency: "USD" });
+
+/** opencode gui-plugins/context/tab.tsx: one Stat per line, 13px label (text-weak) over 13px medium value. */
 function ContextView({ conv }: { conv: Conversation }) {
   const st = conv.stats;
   const n = (v?: number) => (v === undefined ? "—" : v.toLocaleString());
+  const time = (v?: number) => (v ? DATE_TIME.format(v) : "—");
   const users = conv.messages.filter((m) => m.role === "user").length;
   const assistants = conv.messages.filter((m) => m.role === "assistant").length;
-  const tools = conv.messages.reduce((a, m) => a + m.tools.length, 0);
   const pct = st?.contextWindow ? Math.round((st.tokens / st.contextWindow) * 100) : undefined;
   const rows: [string, string][] = [
     ["Session", conv.title],
@@ -384,25 +469,28 @@ function ContextView({ conv }: { conv: Conversation }) {
     ["Model", st?.model ?? (conv.model === "default" ? "Default" : conv.model)],
     ["Context Limit", n(st?.contextWindow)],
     ["Total Tokens", n(st?.tokens)],
-    ["Usage", pct === undefined ? "—" : `${pct}%`],
+    ["Usage", pct === undefined ? "—" : `${pct.toLocaleString()}%`],
     ["Input Tokens", n(st?.input)],
     ["Output Tokens", n(st?.output)],
-    ["Cache Tokens (read/write)", st ? `${n(st.cacheRead)} / ${n(st.cacheWrite)}` : "—"],
+    // The Claude CLI folds thinking into output tokens and reports no separate count.
+    ["Reasoning Tokens", "—"],
+    ["Cache Tokens (read/write)", `${n(st?.cacheRead)} / ${n(st?.cacheWrite)}`],
     ["User Messages", n(users)],
     ["Assistant Messages", n(assistants)],
-    ["Tool Calls", n(tools)],
-    ["Total Cost", st ? `${st.cost.toFixed(2)}` : "—"],
-    ["Session Created", st?.createdAt ? new Date(st.createdAt).toLocaleString() : "—"],
-    ["Last Activity", new Date(conv.updatedAt).toLocaleString()],
+    ["Total Cost", st ? USD.format(st.cost) : "—"],
+    ["Session Created", time(st?.createdAt)],
+    ["Last Activity", time(conv.updatedAt)],
   ];
   return (
-    <div className="flex flex-col gap-4 px-3 py-3">
-      {rows.map(([k, v]) => (
-        <div key={k}>
-          <div className="text-[13px] leading-5 text-faint">{k}</div>
-          <div className="text-[14px] leading-5 font-medium break-words">{v}</div>
-        </div>
-      ))}
+    <div data-slot="session-usage-content" className="flex flex-col gap-6 px-4 pt-4 pb-6 md:gap-10 md:px-6 md:pb-10">
+      <div className="grid grid-cols-1 gap-4">
+        {rows.map(([k, v]) => (
+          <div key={k} className="flex flex-col gap-1">
+            <div className="text-[13px] leading-[1.5] text-muted-foreground">{k}</div>
+            <div className="text-[13px] leading-[1.5] font-medium break-words text-foreground">{v}</div>
+          </div>
+        ))}
+      </div>
       <p className="text-[12px] leading-4 text-faint">Figures come from the Claude Code CLI after each reply. On a subscription, cost is what the same usage would cost on the API.</p>
     </div>
   );

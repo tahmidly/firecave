@@ -81,7 +81,12 @@ interface Props {
   className?: string;
   /** Rendered in the toolbar just before the send button (usage gauge). */
   extra?: React.ReactNode;
+  /** Plan usage window (Claude Code's 5-hour limit), shown as a small ring + percentage left of send/stop. */
+  limit?: { pct: number; label: string; resets: string } | null;
 }
+
+/** opencode's composer placeholder copy. */
+const PLACEHOLDER = "Ask anything, / for commands, @ for context…";
 
 /** opencode's ghost-muted toolbar chip: 28px tall, muted text, a soft overlay on hover or while its menu is open. */
 const chip =
@@ -109,6 +114,33 @@ function TipChip({ tip, children }: { tip: ReactNode; children: ReactNode }) {
       {children}
       <TooltipContent>{tip}</TooltipContent>
     </Tooltip>
+  );
+}
+
+/** The plan-limit readout: a 14px ring with the used share drawn, then "{pct}%" in 12px muted tabular figures. */
+function LimitReadout({ limit, className }: { limit: { pct: number; label: string; resets: string }; className?: string }) {
+  const pct = Math.max(0, Math.min(100, Math.round(limit.pct)));
+  const r = 5.5;
+  const c = 2 * Math.PI * r;
+  const tone = pct >= 90 ? "text-destructive" : pct >= 70 ? "text-warning" : "text-icon";
+  return (
+    <TipChip tip={`5-hour limit · ${pct}% used${limit.resets ? ` · ${limit.resets}` : ""}`}>
+      <TooltipTrigger
+        render={
+          <span
+            tabIndex={0}
+            aria-label={`${limit.label || "5-hour limit"}: ${pct}% used`}
+            className={cn("inline-flex h-7 shrink-0 items-center gap-1 rounded-[6px] px-1 text-[12px] leading-4 text-muted-foreground tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring", className)}
+          />
+        }
+      >
+        <svg viewBox="0 0 14 14" className="size-3.5 shrink-0 -rotate-90" aria-hidden>
+          <circle cx="7" cy="7" r={r} fill="none" stroke="var(--border-strong)" strokeWidth="1.5" />
+          {pct > 0 && <circle cx="7" cy="7" r={r} fill="none" stroke="currentColor" className={tone} strokeWidth="1.5" strokeDasharray={`${(pct / 100) * c} ${c}`} strokeLinecap="round" />}
+        </svg>
+        <span className={pct >= 90 ? "text-destructive" : pct >= 70 ? "text-warning" : undefined}>{pct}%</span>
+      </TooltipTrigger>
+    </TipChip>
   );
 }
 
@@ -198,8 +230,8 @@ export function Composer(p: Props) {
           }}
           rows={1}
           disabled={p.disabled}
-          placeholder={p.placeholder ?? "Ask anything…"}
-          className="relative z-10 block max-h-60 w-full resize-none bg-transparent pb-2 pe-3 ps-4 pt-4 text-[13px] font-[440] leading-5 text-foreground outline-none placeholder:text-faint disabled:opacity-60"
+          placeholder={p.placeholder ?? PLACEHOLDER}
+          className="relative z-10 block max-h-60 min-h-11 w-full resize-none bg-transparent pb-2 pe-3 ps-4 pt-4 text-[13px] font-[440] leading-5 text-foreground outline-none placeholder:text-faint disabled:opacity-60"
         />
 
         <div className="flex h-11 shrink-0 items-center px-2">
@@ -325,6 +357,7 @@ export function Composer(p: Props) {
           {/* Actions */}
           <div className="flex shrink-0 items-center gap-1">
             {p.extra}
+            {p.limit && <LimitReadout limit={p.limit} className="me-1" />}
             {p.running ? (
               <TipChip tip="Stop">
                 <TooltipTrigger
@@ -422,7 +455,7 @@ function MobileComposer({
           rows={1}
           enterKeyHint={touch ? "enter" : "send"}
           disabled={p.disabled}
-          placeholder={p.placeholder ?? "Ask anything…"}
+          placeholder={p.placeholder ?? PLACEHOLDER}
           className="touch-input relative z-10 block max-h-40 w-full resize-none bg-transparent px-4 pb-1 pt-3 text-[16px] font-[440] leading-6 text-foreground outline-none placeholder:text-faint disabled:opacity-60"
         />
 
@@ -453,6 +486,7 @@ function MobileComposer({
 
           <div className="ms-auto flex shrink-0 items-center gap-1">
             {p.extra}
+            {p.limit && <LimitReadout limit={p.limit} />}
             {p.running ? (
               <button
                 type="button"

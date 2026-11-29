@@ -36,7 +36,7 @@ const api: LocalClawApi = {
   pluginsSave: (pl) => ipcRenderer.invoke("plugins:save", pl),
   pluginsDelete: (id) => ipcRenderer.invoke("plugins:delete", id),
   pluginsIsolate: (v) => ipcRenderer.invoke("plugins:isolate", v),
-  setWindowTheme: (dark) => ipcRenderer.invoke("window:theme", dark),
+  setWindowTheme: (dark, dimmed) => ipcRenderer.invoke("window:theme", dark, dimmed === true),
   authGoogle: (cfg) => ipcRenderer.invoke("auth:google", cfg),
   authGithubStart: (cfg) => ipcRenderer.invoke("auth:githubStart", cfg),
   authGithubWait: (cfg) => ipcRenderer.invoke("auth:githubWait", cfg),
@@ -52,6 +52,20 @@ const api: LocalClawApi = {
     const h = () => cb();
     ipcRenderer.on("remote:changed", h);
     return () => ipcRenderer.removeListener("remote:changed", h);
+  },
+  terminalCreate: (opts) => ipcRenderer.invoke("terminal:create", opts),
+  terminalWrite: (id, data) => ipcRenderer.invoke("terminal:write", id, data),
+  terminalResize: (id, cols, rows) => ipcRenderer.invoke("terminal:resize", id, cols, rows),
+  terminalKill: (id) => ipcRenderer.invoke("terminal:kill", id),
+  onTerminalData: (cb) => {
+    const h = (_: unknown, m: { id: string; data: string }) => cb(m);
+    ipcRenderer.on("terminal:data", h);
+    return () => ipcRenderer.removeListener("terminal:data", h);
+  },
+  onTerminalExit: (cb) => {
+    const h = (_: unknown, m: { id: string; code: number | null }) => cb(m);
+    ipcRenderer.on("terminal:exit", h);
+    return () => ipcRenderer.removeListener("terminal:exit", h);
   },
   onRunMessage: (cb) => {
     const h = (_: unknown, m: RunMessage) => cb(m);

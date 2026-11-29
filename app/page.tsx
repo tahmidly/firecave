@@ -33,7 +33,7 @@ import { useTheme } from "@/lib/theme";
 import { useIsMobile } from "@/lib/use-mobile";
 import { MobileDrawer } from "@/components/shell/MobileDrawer";
 import { MobileHeader, type MobilePanelKind } from "@/components/shell/MobileHeader";
-import type { PanelTab } from "@/components/RightPanel";
+import type { PanelTab, PlanLimits } from "@/components/RightPanel";
 
 /** Per-device UI memory (tabs, mode, view, project). Storage can be unavailable: never let that break the app. */
 function loadPref(k: string): string | null {
@@ -93,7 +93,8 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   const [status, setStatus] = useState<ClaudeStatus | null>(null);
   const [providers, setProviders] = useState<ProviderStatus[]>([]);
   const [input, setInput] = useState("");
-  const [runId, setRunId] = useState<string | null>(null);
+  /** Runs in progress on this device, per session (convId -> runId). Several sessions can work at once. */
+  const [runs, setRuns] = useState<Record<string, string>>({});
   /** Conversations Claude is working on right now, on any device */
   const [busyIds, setBusyIds] = useState<string[]>([]);
   const [log, setLog] = useState<string[]>([]);
@@ -120,7 +121,15 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   const [sidebarWidth, setSidebarWidth] = usePaneWidth("localclaw.sidebarWidth", 264, 180, 480);
   /** Asks the right panel to open a tab (e.g. Context when the usage readout is clicked). */
   const [panelRequest, setPanelRequest] = useState<{ kind: PanelTab; n: number } | null>(null);
-  const [panelWidth, setPanelWidth] = usePaneWidth("localclaw.panelWidth", 320, 260, 640);
+  const [panelWidth, setPanelWidth] = usePaneWidth("localclaw.panelWidth", 320, 260, 2400);
+  /** Claude plan limits from the CLI's rate_limit_event (5-hour and weekly windows), remembered between runs. */
+  const [limits, setLimits] = useState<PlanLimits | null>(() => {
+    try {
+      return JSON.parse(loadPref("localclaw.limits") ?? "null") as PlanLimits | null;
+    } catch {
+      return null;
+    }
+  });
   /** Sessions shown as tabs in the title bar (opencode "top tabs" layout), remembered per device. */
   const [openTabs, setOpenTabs] = useState<string[]>(() => {
     try {
@@ -178,7 +187,20 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
       delete root.dataset.keyboard;
     };
   }, [mobile]);
-  const activeRun = useRef<{ runId: string; convId: string } | null>(null);
+  /** runId -> convId for every run started here, so streamed output lands in the right session. */
+  const runsRef = useRef(new Map<string, string>());
+  const endRun = (runId: string) => {
+    const convId = runsRef.current.get(runId);
+    runsRef.current.delete(runId);
+    if (!convId) return;
+    if (ownedRef.current === convId) ownedRef.current = null;
+    setRuns((r) => {
+      if (r[convId] !== runId) return r;
+      const next = { ...r };
+      delete next[convId];
+      return next;
+    });
+  };
   const endRef = useRef<HTMLDivElement>(null);
 
   const api = typeof window !== "undefined" ? getApi() : undefined;
@@ -231,23 +253,29 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
 
   const handle = useCallback(
     (msg: RunMessage) => {
-      const run = activeRun.current;
-      if (!run || msg.runId !== run.runId) return;
-      const id = run.convId;
+      const id = runsRef.current.get(msg.runId);
+      if (!id) return;
       if (msg.kind === "stderr") {
         setLog((l) => [...l, msg.text.trim()]);
         return;
       }
       if (msg.kind === "exit") {
-        activeRun.current = null;
-        ownedRef.current = null;
-        setRunId(null);
+        endRun(msg.runId);
         if (msg.cancelled) patchAssistant(id, (m) => ({ ...m, text: m.text + "\n\n*(stopped)*" }));
         else if (msg.code) setLog((l) => [...l, `claude exited with code ${msg.code}`]);
         return;
       }
       const ev = msg.event;
-      if (ev.type === "rate_limit_event") return;
+      if (ev.type === "rate_limit_event") {
+        const info = ev.rate_limit_info as { status?: string; unifiedWindows?: Record<string, { utilization?: number; resetsAt?: number; status?: string }> } | undefined;
+        const w = info?.unifiedWindows;
+        if (w) {
+          const next: PlanLimits = { at: Date.now(), status: info?.status, windows: w };
+          setLimits(next);
+          savePref("localclaw.limits", JSON.stringify(next));
+        }
+        return;
+      }
       if (ev.type === "system" && typeof ev.session_id === "string") {
         const sid = ev.session_id;
         update(id, (c) => ({ ...c, sessionId: sid }));
@@ -402,9 +430,9 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   async function run(c: Conversation, prompt: string, sessionId: string | undefined, allowedTools?: string[]) {
     if (!api) return;
     const id = uid();
-    activeRun.current = { runId: id, convId: c.id };
+    runsRef.current.set(id, c.id);
     ownedRef.current = c.id;
-    setRunId(id);
+    setRuns((r) => ({ ...r, [c.id]: id }));
     const res = await api.startRun({
       runId: id,
       convId: c.id,
@@ -428,9 +456,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
       permissionMode: (settings.permissionMode as "acceptEdits" | "default" | "plan") || "acceptEdits",
     });
     if (!res.ok) {
-      activeRun.current = null;
-      ownedRef.current = null;
-      setRunId(null);
+      endRun(id);
       patchAssistant(c.id, (m) => ({ ...m, text: `Error: ${res.error}` }));
     }
   }
@@ -489,7 +515,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   }
 
   function switchMode(next: AppMode) {
-    if (running || next === mode) return;
+    if (next === mode) return;
     setShowSettings(null);
     // Go back to the tab last used in that mode (or another open tab of it). With none open, show that mode's
     // Home: switching modes never creates or reopens a session by itself.
@@ -507,7 +533,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   }
 
   async function pickFolder() {
-    if (!conv || runId) return;
+    if (!conv) return;
     const f = await api?.selectFolder();
     if (!f) return;
     setFolder(f);
@@ -515,9 +541,9 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
 
   /** Point the session at a folder: an empty session takes it, otherwise a new session starts there. */
   function setFolder(f: string | null) {
-    if (!conv || runId) return;
-    // From Home the current session is a closed tab: always start a fresh one so it opens as a tab.
-    if (home) create(f, conv.model, f ? "code" : mode);
+    if (!conv) return;
+    // From Home (or while this session is working) always start a fresh session, so it opens as a new tab.
+    if (home || runId) create(f, conv.model, f ? "code" : mode);
     else if (conv.messages.length === 0) update(conv.id, (c) => ({ ...c, cwd: f, mode: f ? "code" : c.mode }));
     else create(f, conv.model); // a project change starts a new conversation (new Claude session)
   }
@@ -525,6 +551,8 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   const provider: ProviderId = conv?.provider ?? "claude";
   const provStatus = providers.find((x) => x.id === provider);
   const ready = provider === "claude" ? !!(status?.installed && status.loggedIn) : !!(provStatus?.installed && provStatus.loggedIn);
+  /** The run of the session on screen (other sessions may be running too). */
+  const runId = conv ? runs[conv.id] : undefined;
   const running = !!runId;
   const busyHere = !!conv && busyIds.includes(conv.id);
   const busyElsewhere = busyHere && !running;
@@ -566,6 +594,17 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
     setHome(false);
   };
 
+  /** The 5-hour plan window from the last run, shown next to the send button. */
+  const fiveHour = (() => {
+    const w = limits?.windows?.five_hour;
+    if (!w || typeof w.utilization !== "number") return null;
+    const ms = (w.resetsAt ?? 0) * 1000 - Date.now();
+    if (w.resetsAt && ms <= 0) return null; // window already reset: stale
+    const h = Math.floor(ms / 3_600_000);
+    const m = Math.round((ms % 3_600_000) / 60_000);
+    return { pct: w.utilization * 100, label: "5-hour limit", resets: w.resetsAt ? `resets in ${h ? `${h}h ` : ""}${m}m` : "" };
+  })();
+
   const composer = (
     <Composer
       className={empty && !mobile ? "max-w-none px-0 pb-0" : undefined}
@@ -575,7 +614,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
       onStop={() => runId && api?.cancelRun(runId)}
       running={running}
       disabled={!ready || busyElsewhere}
-      placeholder={busyElsewhere ? "Claude is working on this session from another device…" : ready ? "Ask anything…" : provider === "gemini" ? (provStatus?.installed ? "Gemini CLI is not signed in: run `gemini` in a terminal once" : "Gemini CLI not found") : "Claude Code is not ready"}
+      placeholder={busyElsewhere ? "Claude is working on this session from another device…" : ready ? undefined : provider === "gemini" ? (provStatus?.installed ? "Gemini CLI is not signed in: run `gemini` in a terminal once" : "Gemini CLI not found") : "Claude Code is not ready"}
       cwd={conv.cwd}
       onPickFolder={pickFolder}
       model={conv.model}
@@ -595,6 +634,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
       onMode={chatEnabled ? switchMode : undefined}
       effort={conv.effort ?? "default"}
       onEffort={(e) => update(conv.id, (c) => ({ ...c, effort: e as Effort }))}
+      limit={fiveHour}
     />
   );
 
@@ -605,7 +645,6 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   const project = conv.cwd ? (conv.cwd.split(/[\\/]/).pop() ?? conv.cwd) : null;
 
   const newSession = () => {
-    if (running) return;
     create(mode === "code" ? settings.defaultDir || conv.cwd : null, conv.model, mode);
     setShowSettings(null);
   };
@@ -625,7 +664,6 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   })();
 
   const openInProject = (dir: string) => {
-    if (running) return;
     setFolder(dir);
     setShowSettings(null);
   };
@@ -703,7 +741,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
                 usage={usageText}
                 panels={mode === "code" ? ["files", "changes", "activity", "context"] : ["context"]}
                 theme={theme}
-                locked={running}
+                locked={false}
                 onMenu={() => setDrawer(true)}
                 onNew={newSession}
                 onMode={chatEnabled ? switchMode : undefined}
@@ -755,7 +793,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
               {...sidebarProps}
               list={list.filter((c) => (c.mode ?? "code") === mode)}
               activeId={activeId}
-              busy={running}
+              busy={false}
               busyIds={busyIds}
               searchRequest={searchRequest}
               theme={theme}
@@ -790,7 +828,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
           </MobileDrawer>
 
           <MobileDrawer side="bottom" open={sheet} onOpenChange={setSheet} label="Side panel">
-            <RightPanel mobile conv={conv} running={running || busyHere} onClose={() => setSheet(false)} request={panelRequest} />
+            <RightPanel mobile conv={conv} running={running || busyHere} onClose={() => setSheet(false)} request={panelRequest} limits={limits} />
           </MobileDrawer>
         </div>
       </TooltipProvider>
@@ -799,7 +837,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
 
   return (
     <TooltipProvider delay={300}>
-      <div className="flex h-screen flex-col overflow-hidden bg-deep text-foreground">
+      <div className="flex h-screen flex-col overflow-hidden bg-deep p-px text-foreground">
         {newProjectDialog}
         <Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>
           <DialogContent className="sm:max-w-[400px]">
@@ -831,14 +869,10 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
           tabs={tabs}
           activeId={home ? null : activeId}
           busyIds={busyIds}
-          onSelect={(id) => {
-            if (running) return;
-            openSession(id);
-          }}
-          onClose={(id) => !running && closeTab(id)}
-          onCloseTabs={(ids, keep) => !running && closeTabs(ids, keep)}
+          onSelect={openSession}
+          onClose={closeTab}
+          onCloseTabs={closeTabs}
           onNew={() => {
-            if (running) return;
             create(mode === "code" ? settings.defaultDir || conv.cwd : null, conv.model, mode);
             setShowSettings(null);
           }}
@@ -855,14 +889,14 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
           onMode={chatEnabled ? switchMode : undefined}
         />
 
-        <div className="flex min-h-0 flex-1 gap-2 p-2 md:pt-0">
+        <div className="flex min-h-0 flex-1 gap-2 p-2 md:pt-px">
           {sidebar && (
             <div className="fixed inset-0 z-40 flex bg-deep md:static md:z-auto md:-mb-2 md:-ml-2 md:bg-transparent">
               <Sidebar
                 {...sidebarProps}
                 list={list.filter((c) => (c.mode ?? "code") === mode)}
                 activeId={home ? null : activeId}
-                busy={running}
+                busy={false}
                 busyIds={busyIds}
                 searchRequest={searchRequest}
                 theme={theme}
@@ -927,11 +961,15 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
             <>
               <div data-slot="session-frame" className="relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-[10px] bg-background shadow-raised">
                 {!empty && (
-                <header data-slot="session-header" className="flex h-11 shrink-0 items-center gap-2 pr-3 pl-4">
-                  <div className="flex min-w-0 items-center gap-1.5 text-[13px] leading-4">
-                    {project ? <ProjectAvatar name={project} /> : <EmptyAvatar />}
-                    <span className="shrink-0 text-muted-foreground">{project ?? (mode === "chat" ? "Chat" : "No project")}</span>
-                    <span className="text-faint">/</span>
+                <header data-slot="session-header" className="flex h-12 shrink-0 items-center pr-3 pl-2.5">
+                  <div className="flex min-w-0 flex-1 items-center text-[13px] leading-4 tracking-[-0.04px]">
+                    {/* opencode's location trigger: 28px row, 6px inset, 8px between the avatar and the name. */}
+                    <span className="flex h-7 shrink-0 items-center gap-2 rounded-[6px] px-1.5 text-muted-foreground">
+                      {project ? <ProjectAvatar name={project} /> : <EmptyAvatar />}
+                      <span className="shrink-0">{project ?? (mode === "chat" ? "Chat" : "No project")}</span>
+                    </span>
+                    {/* 8px of visible space each side: the location pads 6px, the title 4px. */}
+                    <span className="mr-[3.5px] ml-[1.5px] shrink-0 text-faint" aria-hidden>/</span>
                     {renaming !== null ? (
                       <input
                         autoFocus
@@ -948,16 +986,16 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
                           if (e.key === "Enter") e.currentTarget.blur();
                           if (e.key === "Escape") setRenaming(null);
                         }}
-                        className="touch-input h-7 min-w-0 w-64 rounded-[4px] bg-background px-2 text-[13px] font-medium text-foreground shadow-input outline-none"
+                        className="touch-input h-7 min-w-0 w-64 rounded-[6px] bg-background px-1 text-[13px] font-[530] text-foreground shadow-input outline-none"
                       />
                     ) : (
-                      <span className="truncate font-medium text-foreground" dir="auto">{empty ? "New session" : conv.title}</span>
+                      <span className="truncate rounded-[6px] px-1 py-1.5 font-[530] text-foreground" dir="auto">{empty ? "New session" : conv.title}</span>
                     )}
                     {!empty && (
                       <DropdownMenu>
                         <DropdownMenuTrigger
                           aria-label="Session options"
-                          className="inline-flex size-7 shrink-0 items-center justify-center rounded-[6px] text-icon-muted outline-none hover:bg-accent hover:text-icon data-[popup-open]:bg-pressed data-[popup-open]:text-icon focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                          className="ml-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-[6px] text-icon-muted outline-none hover:bg-accent hover:text-icon data-[popup-open]:bg-pressed data-[popup-open]:text-icon focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                         >
                           <Icon name="outline-dots" />
                         </DropdownMenuTrigger>
@@ -972,16 +1010,18 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
                       </DropdownMenu>
                     )}
                   </div>
-                  <div className="ml-auto flex items-center gap-1">
+                  <div className="ml-1.5 flex shrink-0 items-center gap-2">
                     {!ready && status != null && <span className="mr-2 text-[13px] text-destructive">{status.installed ? "Not signed in" : "Claude Code not found"}</span>}
-                    {/* opencode's context readout: ring + tokens, always shown; opens the Context tab. */}
+                    {/* opencode's context readout (ghost-muted Button, 0 6px, faint text): ring + tokens; opens the Context tab
+                        and stays pressed while it is the open tab. */}
                     <button
                       onClick={() => {
                         setPanel(true);
                         setPanelRequest({ kind: "context", n: Date.now() });
                       }}
                       aria-label="Context usage"
-                      className="flex h-7 items-center gap-1.5 rounded-[6px] px-2 text-[13px] text-muted-foreground tabular-nums outline-none hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring active:bg-pressed"
+                      aria-expanded={panel && panelRequest?.kind === "context"}
+                      className="flex h-7 items-center gap-2 rounded-[6px] px-1.5 text-[13px] font-[440] leading-5 whitespace-nowrap text-faint tabular-nums outline-none transition-colors hover:bg-accent hover:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:bg-pressed active:text-muted-foreground aria-expanded:bg-pressed aria-expanded:text-foreground"
                       title={
                         usage
                           ? `${usage.tokens.toLocaleString()} tokens${usage.contextWindow ? ` of ${usage.contextWindow.toLocaleString()}` : ""} · ${usage.cost.toFixed(2)} so far`
@@ -1011,7 +1051,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
                       </div>
                     </div>
                   ) : (
-                    <div className="mx-auto max-w-[744px] space-y-5 px-4 py-6">
+                    <div className="mx-auto max-w-[744px] space-y-8 px-6 pt-4 pb-8">
                       {conv.messages.map((m, i) => (
                         <Message key={m.id} message={m} isLast={i === lastIdx} running={running || busyHere} onRegenerate={regenerate} onAllow={allow} onReject={reject} />
                       ))}
@@ -1032,7 +1072,16 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
               {(mode === "code" || panelRequest) && panel && !empty && (
                 <>
                   <ResizeHandle side="left" width={panelWidth} onWidth={setPanelWidth} defaultWidth={320} className="-mx-2" />
-                  <RightPanel conv={conv} running={running || busyHere} onClose={() => setPanel(false)} width={panelWidth} request={panelRequest} />
+                  <RightPanel
+                    conv={conv}
+                    running={running || busyHere}
+                    onClose={() => setPanel(false)}
+                    width={panelWidth}
+                    // As wide as you like, while the session keeps at least 420px.
+                    maxWidth={`calc(100vw - ${sidebar ? sidebarWidth : 0}px - 436px)`}
+                    request={panelRequest}
+                    limits={limits}
+                  />
                 </>
               )}
             </>

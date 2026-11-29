@@ -279,7 +279,7 @@ export interface LocalClawApi {
   pluginsDelete?(id: string): Promise<PluginsState>;
   pluginsIsolate?(v: boolean): Promise<PluginsState>;
   /** Desktop only: recolour the native window-control area to match the theme */
-  setWindowTheme?(dark: boolean): Promise<void>;
+  setWindowTheme?(dark: boolean, dimmed?: boolean): Promise<void>;
   /** Desktop only: cloud-sync sign-in in the system browser. Tokens are handed to Firebase, never stored by Firecave. */
   authGoogle?(cfg: { clientId: string; clientSecret: string }): Promise<{ idToken: string }>;
   authGithubStart?(cfg: { clientId: string }): Promise<{ userCode: string; verificationUri: string; deviceCode: string; interval: number; expiresIn: number }>;
@@ -298,6 +298,13 @@ export interface LocalClawApi {
   projectCreate?(opts: { parent: string; name: string; git: boolean }): Promise<{ path: string; gitError?: string }>;
   /** Desktop only: open a project folder in Explorer / Finder. */
   projectReveal?(dir: string): Promise<void>;
+  /** Desktop only: open a shell (PTY) in an approved project folder, or the home folder when cwd is null. Returns its id. */
+  terminalCreate?(opts: { cwd: string | null; cols: number; rows: number }): Promise<string>;
+  terminalWrite?(id: string, data: string): Promise<void>;
+  terminalResize?(id: string, cols: number, rows: number): Promise<void>;
+  terminalKill?(id: string): Promise<void>;
+  onTerminalData?(cb: (msg: { id: string; data: string }) => void): () => void;
+  onTerminalExit?(cb: (msg: { id: string; code: number | null }) => void): () => void;
   remoteGet?(): Promise<RemoteInfo>;
   remoteSet?(cfg: RemoteConfig): Promise<RemoteInfo>;
   /** Regenerates the access token AND revokes every Google-verified session. */

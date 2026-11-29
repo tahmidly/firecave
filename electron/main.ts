@@ -12,6 +12,7 @@ import { deleteApiProvider, listApiProviders, saveApiProvider } from "./api-prov
 import { agentsStatus } from "./agents";
 import { addIntegrationMcpServers, connectIntegration, disconnectIntegration, listIntegrations, setIntegrationEnabled } from "./integrations";
 import { cancelSignIn, githubStart, githubWait, signInWithGoogle } from "./oauth";
+import { terminalCreate, terminalKill, terminalKillAll, terminalResize, terminalWrite } from "./terminal";
 import type { Conversation, Plugin, SyncMessage, PluginsState, RemoteConfig, RemoteInfo, RunMessage, RunOptions, TunnelStatus } from "../shared/types";
 
 const REMOTE_DEFAULT: RemoteConfig = { enabled: false, access: "lan", port: 3777, requireGoogle: false, allowedEmails: [] };
@@ -54,18 +55,44 @@ function createWindow() {
     // Frameless with native window controls: traffic lights on macOS, min/max/close overlay on Windows.
     ...(process.platform === "darwin"
       ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 14, y: 14 } }
-      : { titleBarStyle: "hidden" as const, titleBarOverlay: { color: "#080808", symbolColor: "#aeaeae", height: 40 } }),
+      : { titleBarStyle: "hidden" as const, titleBarOverlay: { color: "#080808", symbolColor: "#aeaeae", height: 44 } }),
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      // The right panel's Browser tab is a <webview>; it is locked down in "will-attach-webview" below.
+      webviewTag: true,
     },
   });
+  // Browser tab: every <webview> gets no preload, no Node, its own isolated session, and only http(s) pages.
+  win.webContents.on("will-attach-webview", (e, prefs, params) => {
+    delete (prefs as { preload?: string }).preload;
+    prefs.nodeIntegration = false;
+    prefs.contextIsolation = true;
+    prefs.sandbox = true;
+    if (params.partition !== "persist:firecave-browser" || !/^https?:\/\//.test(params.src || "")) e.preventDefault();
+  });
   win.setMenuBarVisibility(false);
+  // Terminals belong to this window: end them when it closes or the page reloads.
+  const wc = win.webContents;
+  wc.on("destroyed", () => terminalKillAll(wc));
+  wc.on("did-navigate", () => terminalKillAll(wc));
 
   if (DEV) win.loadURL("http://localhost:3210");
   else win.loadURL("app://firecave/");
+
+  // Pages inside the Browser tab: popups open in the system browser; only http(s) navigation.
+  app.on("web-contents-created", (_e, contents) => {
+    if (contents.getType() !== "webview") return;
+    contents.setWindowOpenHandler(({ url }) => {
+      if (/^https?:\/\//.test(url)) void contents.loadURL(url); // open "new tab" links in place
+      return { action: "deny" };
+    });
+    contents.on("will-navigate", (ev, url) => {
+      if (!/^https?:\/\//.test(url)) ev.preventDefault();
+    });
+  });
 
   // Never let the renderer navigate away or open arbitrary windows.
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -465,13 +492,16 @@ app.whenReady().then(async () => {
   for (const root of knownProjectRoots()) approveRoot(root);
   for (const [ch, fn] of Object.entries(handlers)) ipcMain.handle(ch, (_e, ...args) => fn(...args));
 
-  ipcMain.handle("window:theme", (_e, dark: boolean) => {
+  ipcMain.handle("window:theme", (_e, dark: boolean, dimmed?: boolean) => {
     if (!win || process.platform !== "win32") return;
     win.setBackgroundColor(dark ? "#080808" : "#fafafa");
     // Opaque colour on purpose: a fully transparent overlay colour makes Electron close the window.
     // The title bar is 40 CSS px; scale the native controls with the page zoom so they never cut into the panels.
-    const height = Math.max(24, Math.round(40 * win.webContents.getZoomFactor()));
-    win.setTitleBarOverlay({ color: dark ? "#080808" : "#fafafa", symbolColor: dark ? "#aeaeae" : "#5c5c5c", height });
+    const height = Math.max(44, Math.round(44 * win.webContents.getZoomFactor()));
+    // While a dialog's scrim covers the page, dim the native controls the same way (base colour under the scrim).
+    const color = dimmed ? (dark ? "#030303" : "#969696") : dark ? "#080808" : "#fafafa";
+    const symbolColor = dimmed ? (dark ? "#454545" : "#373737") : dark ? "#aeaeae" : "#5c5c5c";
+    win.setTitleBarOverlay({ color, symbolColor, height });
   });
 
   // Remote-control management is desktop-only (IPC), never reachable over HTTP.
@@ -504,6 +534,11 @@ app.whenReady().then(async () => {
   ipcMain.handle("auth:githubStart", (_e, cfg) => githubStart(cfg));
   ipcMain.handle("auth:githubWait", (_e, cfg) => githubWait(cfg));
   ipcMain.handle("auth:cancel", () => cancelSignIn());
+  // Terminal: desktop only. A real shell on this PC must never be reachable from remote devices.
+  ipcMain.handle("terminal:create", (e, opts: unknown) => terminalCreate(e.sender, opts));
+  ipcMain.handle("terminal:write", (e, id: unknown, data: unknown) => terminalWrite(e.sender, id, data));
+  ipcMain.handle("terminal:resize", (e, id: unknown, cols: unknown, rows: unknown) => terminalResize(e.sender, id, cols, rows));
+  ipcMain.handle("terminal:kill", (e, id: unknown) => terminalKill(e.sender, id));
   // Projects: desktop only (creating folders and opening Explorer are local actions).
   ipcMain.handle("project:defaultParent", () => defaultProjectParent());
   ipcMain.handle("project:create", (_e, opts: unknown) => createProject(opts));
@@ -577,6 +612,7 @@ app.whenReady().then(async () => {
 
 app.on("before-quit", () => {
   cancelAll();
+  terminalKillAll();
   tunnel?.killNow();
   void remote.stop();
 });

@@ -42,6 +42,9 @@ function Activity({ label }: { label: string }) {
   );
 }
 
+/** opencode's small ghost-muted IconButton (20px, 14px glyph) for the copy/retry actions under messages. */
+const ACTION = "h-5 min-w-5 rounded-[4px] px-0 text-icon-muted hover:text-icon active:bg-pressed";
+
 function ActionButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
   return (
     <Tooltip>
@@ -51,7 +54,7 @@ function ActionButton({ label, onClick, children }: { label: string; onClick: ()
             type="button"
             onClick={onClick}
             aria-label={label}
-            className="flex size-6 items-center justify-center rounded-[6px] text-faint outline-none pointer-coarse:size-9 transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex size-5 items-center justify-center rounded-[4px] text-icon-muted outline-none pointer-coarse:size-9 transition-colors hover:bg-accent hover:text-icon active:bg-pressed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           />
         }
       >
@@ -73,7 +76,7 @@ export function Message({ message: m, isLast, running, onRegenerate, onAllow, on
           </div>
         </div>
         <div className="oc-reveal mt-2 flex h-5 items-center justify-end gap-2 pointer-coarse:mt-1 pointer-coarse:h-9">
-          <CopyButton text={m.text} />
+          <CopyButton text={m.text} className={ACTION} />
         </div>
       </div>
     );
@@ -113,9 +116,10 @@ export function Message({ message: m, isLast, running, onRegenerate, onAllow, on
         </div>
       )}
 
+      {/* opencode keeps the latest reply's actions shown; earlier replies reveal theirs on hover. */}
       {m.text && !streaming && (
-        <div className="oc-reveal -ml-0.5 mt-2 flex h-5 items-center gap-1 pointer-coarse:-ml-2 pointer-coarse:mt-1 pointer-coarse:h-9">
-          <CopyButton text={m.text} />
+        <div className={`${isLast ? "" : "oc-reveal "}-ml-0.5 mt-2 flex h-5 items-center gap-1 pointer-coarse:-ml-2 pointer-coarse:mt-1 pointer-coarse:h-9`}>
+          <CopyButton text={m.text} className={ACTION} />
           {isLast && (
             <ActionButton label="Retry" onClick={onRegenerate}>
               <Icon name="refresh" size={14} />

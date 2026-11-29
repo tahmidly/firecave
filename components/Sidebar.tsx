@@ -9,7 +9,7 @@ import { Logo } from "@/components/Logo";
 import { ContextMenu } from "@/components/shell/ContextMenu";
 import { Hint } from "@/components/shell/Hint";
 import { IconButton } from "@/components/shell/IconButton";
-import { folderName } from "@/components/shell/ProjectAvatar";
+import { ProjectAvatar, folderName } from "@/components/shell/ProjectAvatar";
 import { cn } from "@/lib/utils";
 
 interface Props {
@@ -42,7 +42,7 @@ interface Props {
   onNewInFolder?: (dir: string) => void;
 }
 
-/** Sidebar nav row: icon + label, faint until hovered, a tint when current. */
+/** Sidebar nav row (opencode's SidebarAction): 28px, 13px, faint until hovered, a tint plus base text when current. */
 function NavRow({ icon, label, onClick, current, trailing, tall }: { icon: React.ReactNode; label: string; onClick: () => void; current?: boolean; trailing?: React.ReactNode; tall?: boolean }) {
   return (
     <button
@@ -51,9 +51,9 @@ function NavRow({ icon, label, onClick, current, trailing, tall }: { icon: React
       data-state={current ? "pressed" : undefined}
       aria-current={current ? "page" : undefined}
       className={cn(
-        "oc-row group flex w-full shrink-0 items-center gap-2.5 rounded-[6px] px-2 text-left leading-4 outline-none hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
-        tall ? "h-10 gap-3 text-[14px]" : "h-9 gap-3 text-[14px]",
-        current ? "text-foreground" : "text-muted-foreground",
+        "oc-row group flex w-full shrink-0 items-center rounded-[6px] px-2 text-left leading-4 outline-none hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+        tall ? "h-10 gap-3 text-[14px]" : "h-7 gap-2 text-[13px]",
+        current ? "text-foreground" : "text-faint",
       )}
     >
       {icon}
@@ -65,9 +65,9 @@ function NavRow({ icon, label, onClick, current, trailing, tall }: { icon: React
 
 const icon = (name: IconName) => <Icon name={name} className="shrink-0" />;
 
-/** Small muted section label ("Starred", "Recents"). */
+/** Section label ("Starred", "Recents"): opencode's sidebar section heading, 24px, 12px medium, faint. */
 function SectionLabel({ children, mobile }: { children: React.ReactNode; mobile?: boolean }) {
-  return <div className={cn("flex shrink-0 items-center px-2.5 text-[13px] leading-4 text-faint", mobile ? "h-8" : "h-8")}>{children}</div>;
+  return <div className={cn("flex shrink-0 items-center px-2 font-medium leading-4 text-faint", mobile ? "h-8 text-[13px]" : "h-6 text-[12px]")}>{children}</div>;
 }
 
 export function Sidebar({
@@ -203,7 +203,8 @@ export function Sidebar({
     );
   }
 
-  function row(c: Conversation) {
+  /** `indent`: under a project heading, opencode indents the title past the heading's 16px icon (ps-8). */
+  function row(c: Conversation, indent = false) {
     const isSelected = selected.has(c.id);
     const active = c.id === activeId && !projectsOpen;
     const running = busyIds.includes(c.id);
@@ -224,9 +225,10 @@ export function Sidebar({
           }}
           onKeyDown={(e) => e.key === "Enter" && !busy && onSelect(c.id)}
           className={cn(
-            "oc-row group relative flex w-full shrink-0 cursor-default items-center gap-2 rounded-[6px] px-2 leading-4 outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
-            mobile ? "h-10 text-[14px]" : "h-9 text-[14px]",
-            active || isSelected ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+            "oc-row group relative flex w-full shrink-0 cursor-default items-center gap-2 rounded-[6px] pe-2 leading-4 font-medium outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+            mobile ? "h-10 text-[14px]" : "h-7 text-[13px]",
+            indent && !selecting ? "ps-8" : "ps-2",
+            active || isSelected ? "text-foreground" : "text-faint",
           )}
           title={project ? `${c.title}\n${c.cwd}` : c.title}
         >
@@ -281,27 +283,22 @@ export function Sidebar({
           : "max-w-[85vw] pt-2 pr-[3px] pb-2.5 pl-[11px] md:pt-0",
       )}
     >
-      {/* Header: brand on the left, hide-sidebar toggle (phones: close) on the right. */}
-      <div className={cn("mb-2 flex shrink-0 items-center gap-2.5 pl-2", mobile ? "h-12" : "h-11")}>
-        <Logo className="size-5 rounded-[5px]" />
-        <span className={cn("font-medium tracking-[-0.16px]", mobile ? "text-[15px]" : "text-[14px]")}>Firecave</span>
-        {mobile ? (
+      {/* Phones: brand and a close button. Desktop has no header, like opencode's sidebar under the Windows titlebar
+          (the titlebar's toggle hides it). */}
+      {mobile ? (
+        <div className="mb-2 flex h-12 shrink-0 items-center gap-2.5 pl-2">
+          <Logo className="size-5 rounded-[5px]" />
+          <span className="text-[15px] font-medium tracking-[-0.16px]">Firecave</span>
           <IconButton onClick={onCollapse} aria-label="Close sessions" className="ml-auto size-10">
             <Icon name="close" size={20} />
           </IconButton>
-        ) : (
-          <Hint label="Hide sidebar">
-            <IconButton onClick={onCollapse} aria-label="Hide sidebar" className="ml-auto">
-              <Icon name="sidebar-active" />
-            </IconButton>
-          </Hint>
-        )}
-      </div>
+        </div>
+      ) : null}
 
-      <nav aria-label="Main" className="flex shrink-0 flex-col gap-0.5">
+      <nav aria-label="Main" className={cn("flex shrink-0 flex-col", mobile ? "gap-0.5" : "gap-[3px]")}>
         <NavRow tall={mobile} icon={icon("new-session")} label="New session" onClick={() => !busy && onNew()} />
         {searching ? (
-          <div className={cn("flex items-center gap-2.5 rounded-[6px] bg-background px-2 shadow-input", mobile ? "h-10" : "h-8")}>
+          <div className={cn("flex items-center gap-2.5 rounded-[6px] bg-background px-2 shadow-input", mobile ? "h-10" : "h-7")}>
             <Icon name="magnifying-glass" className="shrink-0 text-icon-muted" />
             <input
               autoFocus
@@ -329,26 +326,34 @@ export function Sidebar({
         {onProjects && <NavRow tall={mobile} icon={icon("folder")} label="Projects" current={projectsOpen} onClick={onProjects} />}
       </nav>
 
-      <div aria-label="Sessions" role="navigation" className="no-scrollbar mt-5 flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto pb-2.5">
+      {/* opencode: a 16px gap under the actions, then rows 3px apart; section headings get 8px more above them. */}
+      <div aria-label="Sessions" role="navigation" className={cn("no-scrollbar mt-4 flex min-h-0 flex-1 flex-col overflow-y-auto pb-2.5", mobile ? "gap-0.5" : "gap-[3px]")}>
         {starred.length > 0 && (
-          <div role="group" aria-label="Starred" className="flex shrink-0 flex-col gap-0.5">
+          <div role="group" aria-label="Starred" className={cn("flex shrink-0 flex-col", mobile ? "gap-0.5" : "gap-[3px]")}>
             <SectionLabel mobile={mobile}>Starred</SectionLabel>
-            {starred.map(row)}
+            {starred.map((c) => row(c))}
           </div>
         )}
         {plainRecents ? (
-          <div role="group" aria-label="Recents" className="flex shrink-0 flex-col gap-0.5">
+          <div role="group" aria-label="Recents" className={cn("flex shrink-0 flex-col [&:not(:first-child)]:mt-2", mobile ? "gap-0.5" : "gap-[3px]")}>
             <SectionLabel mobile={mobile}>Recents</SectionLabel>
-            {recents.map(row)}
+            {recents.map((c) => row(c))}
           </div>
         ) : (
-          folders.map(([dir, items]) => {
+          folders.map(([dir, items], i) => {
             const name = dir ? folderName(dir) : "No project";
             const isCollapsed = collapsed.has(dir) && !q;
             const anyRunning = items.some((c) => busyIds.includes(c.id));
             return (
-              <div key={dir || "-"} role="group" aria-label={name} className="flex shrink-0 flex-col gap-0.5">
-                <div className={cn("group/fh flex shrink-0 items-center gap-1 pr-1", mobile ? "h-8" : "h-8")}>
+              <div key={dir || "-"} role="group" aria-label={name} className={cn("flex shrink-0 flex-col", mobile ? "gap-0.5" : "gap-[3px]", i === 0 && starred.length > 0 && "mt-2")}>
+                {/* opencode's project row: 28px, 13px muted (base on hover) with the project's avatar, the hidden count
+                    when collapsed, and a hover-revealed new-session button. */}
+                <div
+                  className={cn(
+                    "group/fh relative flex shrink-0 items-center rounded-[6px] pe-1 hover:bg-accent has-[:focus-visible]:bg-accent",
+                    mobile ? "h-10" : "h-7",
+                  )}
+                >
                   <button
                     type="button"
                     title={dir || undefined}
@@ -361,29 +366,48 @@ export function Sidebar({
                         return n;
                       })
                     }
-                    className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-[6px] px-2.5 text-left text-[13px] leading-4 text-faint outline-none hover:text-muted-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                    className={cn(
+                      "flex h-full min-w-0 flex-1 cursor-default items-center gap-2 rounded-[6px] px-2 text-left leading-4 font-normal text-muted-foreground outline-none group-hover/fh:text-foreground focus-visible:text-foreground",
+                      mobile ? "text-[14px]" : "text-[13px]",
+                    )}
                   >
-                    <Icon name={dir ? "folder" : "comment"} size={13} className="shrink-0" />
-                    <span className="min-w-0 truncate">{name}</span>
-                    {isCollapsed && <span className="shrink-0 tabular-nums">{items.length}</span>}
+                    <span className="flex size-4 shrink-0 items-center justify-center">
+                      {dir ? <ProjectAvatar name={name} /> : <Icon name="outline-dots" className="text-icon-muted" />}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate" dir="auto">
+                      {name}
+                    </span>
                     {isCollapsed && anyRunning && <span className="oc-activity shrink-0" />}
-                    <Icon name="chevron-down" size={12} className={cn("shrink-0 transition-transform", isCollapsed && "-rotate-90", !mobile && "opacity-0 group-hover/fh:opacity-100")} />
                   </button>
-                  {dir && onNewInFolder && (
-                    <Hint label={`New session in ${name}`}>
-                      <IconButton
-                        size="small"
-                        aria-label={`New session in ${name}`}
-                        disabled={busy}
-                        onClick={() => onNewInFolder(dir)}
-                        className={cn(mobile ? "size-8" : "opacity-0 group-hover/fh:opacity-100 focus-visible:opacity-100")}
+                  <span className="relative flex size-5 shrink-0 items-center justify-center">
+                    {isCollapsed && (
+                      <span
+                        className={cn(
+                          "text-[11px] leading-4 text-faint tabular-nums",
+                          dir && onNewInFolder && !mobile && "group-hover/fh:invisible group-has-[:focus-visible]/fh:invisible",
+                        )}
                       >
-                        <Icon name="plus" size={14} />
-                      </IconButton>
-                    </Hint>
-                  )}
+                        {items.length}
+                      </span>
+                    )}
+                    {dir && onNewInFolder && (
+                      <span className={cn("absolute inset-0 flex items-center justify-center", !mobile && "opacity-0 group-hover/fh:opacity-100 focus-within:opacity-100")}>
+                        <Hint label={`New session in ${name}`}>
+                          <IconButton
+                            size="small"
+                            aria-label={`New session in ${name}`}
+                            disabled={busy}
+                            onClick={() => onNewInFolder(dir)}
+                            className={cn(mobile && "size-8")}
+                          >
+                            <Icon name="edit" />
+                          </IconButton>
+                        </Hint>
+                      </span>
+                    )}
+                  </span>
                 </div>
-                {!isCollapsed && items.map(row)}
+                {!isCollapsed && items.map((c) => row(c, true))}
               </div>
             );
           })

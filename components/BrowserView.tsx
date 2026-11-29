@@ -2,45 +2,56 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/Icon";
-import { Btn, IconBtn } from "@/components/settings-ui";
+import { Btn } from "@/components/settings-ui";
+import { IconButton } from "@/components/shell/IconButton";
 import { cn } from "@/lib/utils";
 
 const STORAGE_KEY = "localclaw.browser.url";
 const QUICK_PORTS = [3000, 5173, 8080, 4321];
 
-/** Turn what the user typed into an http(s) URL, or null if it isn't one. */
-function normalizeAddress(raw: string): string | null {
+/** Electron's <webview> element (desktop only; enabled with webviewTag in the main process). */
+interface WebviewEl extends HTMLElement {
+  src: string;
+  loadURL(url: string): Promise<void>;
+  getURL(): string;
+  getTitle(): string;
+  canGoBack(): boolean;
+  canGoForward(): boolean;
+  goBack(): void;
+  goForward(): void;
+  reload(): void;
+  stop(): void;
+}
+
+/**
+ * Turn what the user typed into an http(s) URL. Ports and local hosts become http://localhost…, things that look like
+ * addresses get https://, and anything else (words, phrases) becomes a Google search, like a browser's address bar.
+ */
+function toUrl(raw: string): string | null {
   const input = raw.trim();
   if (!input) return null;
+  const search = () => `https://www.google.com/search?q=${encodeURIComponent(input)}`;
+  if (/\s/.test(input)) return search();
   let candidate: string;
   if (/^\d{2,5}$/.test(input)) candidate = `http://localhost:${input}`;
   else if (/^[a-z][a-z\d+.-]*:\/\//i.test(input)) candidate = input;
   else if (/^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?(\/|$)/i.test(input)) candidate = `http://${input}`;
   else if (/^[^\s/]+:\d+(\/|$)/.test(input)) candidate = `http://${input}`;
-  else candidate = `https://${input}`;
+  else if (/^[^\s/]+\.[a-z]{2,}(\/|$|:|\?)/i.test(input)) candidate = `https://${input}`;
+  else return search();
   try {
     const url = new URL(candidate);
     if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-    if (!url.hostname) return null;
-    return url.toString();
+    return url.hostname ? url.toString() : null;
   } catch {
-    return null;
-  }
-}
-
-function isLocal(url: string): boolean {
-  try {
-    const host = new URL(url).hostname;
-    return host === "localhost" || host === "127.0.0.1" || host === "0.0.0.0" || host === "[::1]" || host.endsWith(".localhost");
-  } catch {
-    return false;
+    return search();
   }
 }
 
 function readStored(): string | null {
   try {
     const v = localStorage.getItem(STORAGE_KEY);
-    return v ? normalizeAddress(v) : null;
+    return v ? toUrl(v) : null;
   } catch {
     return null;
   }
@@ -54,154 +65,282 @@ function writeStored(url: string) {
   }
 }
 
-/** A small in-panel browser for previewing local dev servers. */
-export function BrowserView({ mobile }: { mobile?: boolean }) {
-  // Own history stack: iframe history is inaccessible cross-origin.
-  const [history, setHistory] = useState<string[]>([]);
-  const [index, setIndex] = useState(-1);
-  const [address, setAddress] = useState("");
-  const [reloadKey, setReloadKey] = useState(0);
-  const [loading, setLoading] = useState(false);
-  const [invalid, setInvalid] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
+/** What the browser tab shows in the panel's tab strip: the page title and, on desktop, the site's favicon. */
+export interface BrowserPage {
+  title: string;
+  favicon?: string;
+}
 
-  const url = index >= 0 ? history[index] : null;
+/** In-panel browser. Desktop: a real embedded browser (any site, its own back/forward). Elsewhere: an iframe preview. */
+export function BrowserView({ mobile, onTitle }: { mobile?: boolean; onTitle?: (page: BrowserPage | null) => void }) {
+  const desktop = typeof window !== "undefined" && !!window.localclaw;
+  const [url, setUrl] = useState<string | null>(null);
+  const [address, setAddress] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [nav, setNav] = useState({ back: false, forward: false });
+  const [reloadKey, setReloadKey] = useState(0); // iframe fallback only
+  const [frameHist, setFrameHist] = useState<{ list: string[]; i: number }>({ list: [], i: -1 });
+  const inputRef = useRef<HTMLInputElement>(null);
+  const viewRef = useRef<WebviewEl | null>(null);
+  const editing = useRef(false);
 
   useEffect(() => {
     const stored = readStored();
     if (stored) {
-      setHistory([stored]);
-      setIndex(0);
+      setUrl(stored);
       setAddress(stored);
-      setLoading(true);
+      setFrameHist({ list: [stored], i: 0 });
     }
   }, []);
 
+  // Follow the webview: address bar, back/forward state and loading bar track what the page actually does.
+  useEffect(() => {
+    const wv = viewRef.current;
+    if (!desktop || !wv) return;
+    const sync = () => {
+      try {
+        const u = wv.getURL();
+        if (u && !editing.current) setAddress(u);
+        if (u) writeStored(u);
+        setNav({ back: wv.canGoBack(), forward: wv.canGoForward() });
+      } catch {
+        /* not attached yet */
+      }
+    };
+    const start = () => setLoading(true);
+    const stop = () => {
+      setLoading(false);
+      sync();
+    };
+    wv.addEventListener("did-start-loading", start);
+    wv.addEventListener("did-stop-loading", stop);
+    wv.addEventListener("did-navigate", sync);
+    wv.addEventListener("did-navigate-in-page", sync);
+    return () => {
+      wv.removeEventListener("did-start-loading", start);
+      wv.removeEventListener("did-stop-loading", stop);
+      wv.removeEventListener("did-navigate", sync);
+      wv.removeEventListener("did-navigate-in-page", sync);
+    };
+  }, [desktop, url === null]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Report the page title (and favicon on desktop) for the tab label. The iframe can't read a cross-origin title, so it
+  // reports the host instead.
+  const titleRef = useRef(onTitle);
+  useEffect(() => {
+    titleRef.current = onTitle;
+  });
+  const favicon = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!url) {
+      titleRef.current?.(null);
+      return;
+    }
+    let host = url;
+    try {
+      host = new URL(url).host;
+    } catch {
+      /* keep the raw url */
+    }
+    const wv = viewRef.current;
+    if (!desktop || !wv) {
+      titleRef.current?.({ title: host });
+      return;
+    }
+    const report = (title?: string) => {
+      let t = title ?? "";
+      if (!t) {
+        try {
+          t = wv.getTitle();
+        } catch {
+          /* not attached yet */
+        }
+      }
+      titleRef.current?.({ title: t || host, favicon: favicon.current });
+    };
+    const onTitleEv = (e: Event) => report((e as Event & { title?: string }).title);
+    const onFavicon = (e: Event) => {
+      favicon.current = (e as Event & { favicons?: string[] }).favicons?.[0];
+      report();
+    };
+    const onNavigate = () => {
+      favicon.current = undefined;
+    };
+    const onStop = () => report();
+    wv.addEventListener("page-title-updated", onTitleEv);
+    wv.addEventListener("page-favicon-updated", onFavicon);
+    wv.addEventListener("did-navigate", onNavigate);
+    wv.addEventListener("did-stop-loading", onStop);
+    titleRef.current?.({ title: host });
+    return () => {
+      wv.removeEventListener("page-title-updated", onTitleEv);
+      wv.removeEventListener("page-favicon-updated", onFavicon);
+      wv.removeEventListener("did-navigate", onNavigate);
+      wv.removeEventListener("did-stop-loading", onStop);
+    };
+  }, [desktop, url]);
+
   const navigate = useCallback(
     (raw: string) => {
-      const next = normalizeAddress(raw);
-      if (!next) {
-        setInvalid(true);
-        return;
-      }
-      setInvalid(false);
+      const next = toUrl(raw);
+      if (!next) return;
       setAddress(next);
       writeStored(next);
-      setLoading(true);
-      if (next === url) {
-        setReloadKey((k) => k + 1);
+      const wv = viewRef.current;
+      if (desktop && wv && url) {
+        void wv.loadURL(next).catch(() => {});
         return;
       }
-      setHistory((h) => [...h.slice(0, index + 1), next]);
-      setIndex((i) => i + 1);
+      setUrl(next);
+      setLoading(true);
+      setFrameHist((h) => ({ list: [...h.list.slice(0, h.i + 1), next], i: h.i + 1 }));
     },
-    [index, url],
+    [desktop, url],
   );
 
-  const go = (delta: number) => {
-    const i = index + delta;
-    if (i < 0 || i >= history.length) return;
-    setIndex(i);
-    setAddress(history[i]);
-    writeStored(history[i]);
+  const goFrame = (delta: number) => {
+    const i = frameHist.i + delta;
+    if (i < 0 || i >= frameHist.list.length) return;
+    setFrameHist((h) => ({ ...h, i }));
+    setUrl(frameHist.list[i]);
+    setAddress(frameHist.list[i]);
     setLoading(true);
   };
 
+  const back = () => (desktop ? viewRef.current?.goBack() : goFrame(-1));
+  const forward = () => (desktop ? viewRef.current?.goForward() : goFrame(1));
   const reload = () => {
     if (!url) return;
-    setLoading(true);
-    setReloadKey((k) => k + 1);
+    if (desktop) viewRef.current?.reload();
+    else {
+      setLoading(true);
+      setReloadKey((k) => k + 1);
+    }
   };
+  const current = () => (desktop ? (viewRef.current?.getURL() ?? url) : url);
 
-  const openExternal = () => {
-    if (url) window.open(url, "_blank", "noopener");
-  };
-
+  const canBack = desktop ? nav.back : frameHist.i > 0;
+  const canForward = desktop ? nav.forward : frameHist.i < frameHist.list.length - 1;
   const ctl = mobile ? "h-10" : "h-7";
-  const btn = mobile ? "size-10 max-md:size-10" : undefined;
+  const btn = mobile ? "size-10" : undefined;
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background text-[13px]">
-      <div className={cn("flex shrink-0 items-center gap-1 px-2", mobile ? "py-2" : "py-1.5")}>
-        <IconBtn label="Back" className={btn} disabled={index <= 0} onClick={() => go(-1)}>
-          <Icon name="arrow-left" />
-        </IconBtn>
-        <IconBtn label="Forward" className={btn} disabled={index >= history.length - 1} onClick={() => go(1)}>
-          <Icon name="arrow-right" />
-        </IconBtn>
-        <IconBtn label="Reload" className={btn} disabled={!url} onClick={reload}>
-          <Icon name="refresh" />
-        </IconBtn>
+      {/* opencode browser-bar: 44px, 12px inset, 8px gaps, hairline muted divider. */}
+      <div data-component="browser-bar" className={cn("flex shrink-0 items-center gap-2 border-b-[0.5px] border-border-muted px-3", mobile ? "h-14" : "h-11")}>
+        <div className="flex shrink-0 items-center gap-1">
+          <IconButton aria-label="Back" title="Back" className={btn} disabled={!canBack} onClick={back}>
+            <Icon name="arrow-left" />
+          </IconButton>
+          <IconButton aria-label="Forward" title="Forward" className={btn} disabled={!canForward} onClick={forward}>
+            <Icon name="arrow-right" />
+          </IconButton>
+        </div>
+        <IconButton aria-label="Reload" title="Reload" className={btn} disabled={!url} onClick={reload}>
+          <Icon name="outline-rotate-clockwise" />
+        </IconButton>
         <form
           className="min-w-0 flex-1"
           onSubmit={(e) => {
             e.preventDefault();
+            editing.current = false;
             navigate(address);
             inputRef.current?.blur();
           }}
         >
+          {/* opencode browser-address: 28px, 6px radius, layer-01 fill, focus outline in border-focus. */}
           <div
+            data-component="browser-address"
             className={cn(
-              "flex min-w-0 items-center gap-1.5 rounded-[6px] bg-background px-2 shadow-input transition-shadow focus-within:shadow-[0_0_0_1px_var(--ring)]",
+              "flex min-w-0 cursor-text items-center gap-1.5 rounded-[6px] bg-layer-1 px-2 text-[13px] font-[440] leading-4 tracking-[-0.04px] outline outline-1 outline-transparent transition-[outline-color] duration-[85ms] ease-out hover:bg-layer-2 focus-within:bg-layer-1 focus-within:outline-ring",
               ctl,
-              invalid && "shadow-[0_0_0_1px_var(--destructive)]",
             )}
+            onClick={() => inputRef.current?.focus()}
           >
             <span className="shrink-0 text-icon-muted">
-              <Icon name="globe" size={14} />
+              <Icon name="globe" size={16} />
             </span>
             <input
               ref={inputRef}
               value={address}
               onChange={(e) => {
+                editing.current = true;
                 setAddress(e.target.value);
-                if (invalid) setInvalid(false);
               }}
               onFocus={(e) => e.currentTarget.select()}
-              placeholder="localhost:3000"
+              onBlur={() => {
+                editing.current = false;
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  editing.current = false;
+                  setAddress(current() ?? "");
+                  e.currentTarget.blur();
+                }
+              }}
+              placeholder="Search or enter address"
               aria-label="Address"
-              aria-invalid={invalid || undefined}
               spellCheck={false}
               autoCapitalize="off"
               autoCorrect="off"
-              inputMode="url"
               className="touch-input h-full min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-faint"
             />
           </div>
         </form>
-        <IconBtn label="Open in browser" className={btn} disabled={!url} onClick={openExternal}>
-          <Icon name="outline-arrow-up-right" />
-        </IconBtn>
+        <div className="flex shrink-0 items-center gap-1">
+          <IconButton
+            aria-label="Open in browser"
+            title="Open in browser"
+            className={btn}
+            disabled={!url}
+            onClick={() => {
+              const u = current();
+              if (u) window.open(u, "_blank", "noopener");
+            }}
+          >
+            <Icon name="outline-arrow-up-right" />
+          </IconButton>
+        </div>
       </div>
 
-      {url && !isLocal(url) && (
-        <div className="shrink-0 px-3 pb-1.5 text-[12px] text-muted-foreground">Some sites block previews; use Open in browser.</div>
-      )}
-
-      <div className="relative min-h-0 flex-1 border-t border-border">
+      <div className="relative min-h-0 flex-1">
         {url && loading && (
           <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-0.5 overflow-hidden">
             <div className="h-full w-1/3 animate-pulse bg-ring" />
           </div>
         )}
         {url ? (
-          <iframe
-            key={`${url}#${reloadKey}`}
-            src={url}
-            title="Browser preview"
-            className="size-full border-0 bg-white"
-            sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads"
-            referrerPolicy="no-referrer"
-            onLoad={() => setLoading(false)}
-            onError={() => setLoading(false)}
-          />
+          desktop ? (
+            // Separate, persistent session so sites you sign in to here stay signed in, isolated from Firecave itself.
+            <webview
+              ref={(el) => void (viewRef.current = el as unknown as WebviewEl | null)}
+              src={url}
+              partition="persist:firecave-browser"
+              className="flex size-full"
+            />
+          ) : (
+            <iframe
+              key={`${url}#${reloadKey}`}
+              src={url}
+              title="Browser preview"
+              className="size-full border-0 bg-white"
+              sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads"
+              referrerPolicy="no-referrer"
+              onLoad={() => setLoading(false)}
+              onError={() => setLoading(false)}
+            />
+          )
         ) : (
           <div className="flex size-full flex-col items-center justify-center gap-3 p-6 text-center">
-            <div className="text-muted-foreground">Preview a local dev server</div>
+            <Icon name="globe" size={18} className="text-icon-muted" />
+            <div className="flex flex-col gap-1">
+              <div className="text-[14px] font-medium text-foreground">Open a page</div>
+              <div className="text-muted-foreground">Preview your app, read docs, or browse the web.</div>
+            </div>
             <div className="flex flex-wrap justify-center gap-1.5">
               {QUICK_PORTS.map((port) => (
                 <Btn key={port} variant="neutral" className={mobile ? "h-10 max-md:h-10" : undefined} onClick={() => navigate(String(port))}>
-                  :{port}
+                  localhost:{port}
                 </Btn>
               ))}
             </div>

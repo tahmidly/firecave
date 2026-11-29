@@ -5,7 +5,7 @@
   "main": "dist-electron/main.js",
   "scripts": {
     "dev": "concurrently -k -n next,electron \"next dev -p 3210\" \"wait-on tcp:3210 && npm run build:electron && cross-env LOCALCLAW_DEV=1 electron .\"",
-    "build:electron": "esbuild electron/main.ts electron/preload.ts --bundle --platform=node --format=cjs --external:electron --outdir=dist-electron",
+    "build:electron": "esbuild electron/main.ts electron/preload.ts --bundle --platform=node --format=cjs --external:electron --external:@lydell/node-pty --external:@lydell/node-pty-* --outdir=dist-electron",
     "build:web": "next build",
     "start": "npm run build:web && npm run build:electron && electron .",
     "lint": "echo no-lint-configured",
@@ -117,7 +117,10 @@
       ],
       "icon": "build/icon.png",
       "category": "Development"
-    }
+    },
+    "asarUnpack": [
+      "node_modules/@lydell/node-pty*/**"
+    ]
   },
   "author": "Firecave"
 }

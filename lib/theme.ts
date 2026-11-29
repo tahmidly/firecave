@@ -29,9 +29,19 @@ export function useTheme() {
       t = setTimeout(() => void getApi()?.setWindowTheme?.(document.documentElement.classList.contains("dark")), 150);
     };
     window.addEventListener("resize", onResize);
+    // Dim the native window controls while a dialog's scrim is showing, so they don't stay bright above it.
+    let dimmed = false;
+    const mo = new MutationObserver(() => {
+      const now = !!document.querySelector('[data-slot="dialog-overlay"]:not([data-closed])');
+      if (now === dimmed) return;
+      dimmed = now;
+      void getApi()?.setWindowTheme?.(document.documentElement.classList.contains("dark"), now);
+    });
+    mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-closed", "data-open"] });
     return () => {
       clearTimeout(t);
       window.removeEventListener("resize", onResize);
+      mo.disconnect();
     };
   }, []);
 

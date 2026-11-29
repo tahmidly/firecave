@@ -64,11 +64,21 @@ export function TitleBar(p: Props) {
   return (
     <header
       data-slot="titlebar"
-      // Match the native window controls exactly (Windows reports their height; it changes with zoom and DPI).
-      style={p.nativeControls && p.platform !== "darwin" ? { height: "env(titlebar-area-height, 40px)" } : undefined}
+      // opencode: 44px tall (the native caption buttons' height, which Windows reports and which changes with zoom and DPI),
+      // and on Windows the row ends where the caption buttons start.
+      style={
+        p.nativeControls && p.platform !== "darwin"
+          ? {
+              height: "env(titlebar-area-height, 44px)",
+              width: "env(titlebar-area-width, calc(100vw - 138px))",
+              maxWidth: "env(titlebar-area-width, calc(100vw - 138px))",
+              marginRight: "auto",
+            }
+          : undefined
+      }
       className={cn(
-        "relative flex h-10 shrink-0 select-none items-center gap-1.5 bg-deep pl-2 [-webkit-app-region:drag]",
-        !p.nativeControls ? "pr-3" : p.platform === "darwin" ? "pl-[84px] pr-3" : "pr-[150px]",
+        "relative flex h-11 shrink-0 select-none items-center gap-1.5 overflow-hidden bg-deep pr-3 [-webkit-app-region:drag]",
+        !p.nativeControls ? "pl-2" : p.platform === "darwin" ? "pl-[84px]" : "pl-3.5",
       )}
     >
       <div className="-mr-0.5 flex shrink-0 items-center gap-0.5">
@@ -129,6 +139,7 @@ export function TitleBar(p: Props) {
             return (
               <ContextMenu
                 key={c.id}
+                className="oc-tab-slot relative flex w-56 min-w-7 max-w-56 shrink"
                 menu={
                   <>
                     <DropdownMenuItem onClick={() => p.onClose(c.id)}>Close tab</DropdownMenuItem>
@@ -170,7 +181,7 @@ export function TitleBar(p: Props) {
                     p.onClose(c.id);
                   }}
                   className={cn(
-                    "oc-row group relative flex h-7 w-56 min-w-7 max-w-56 shrink items-center gap-1.5 overflow-hidden rounded-[6px] px-1.5 text-[13px] font-medium whitespace-nowrap outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+                    "oc-row oc-tab group relative flex h-7 w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-[6px] px-1.5 text-[13px] font-medium whitespace-nowrap outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
                     active ? "text-foreground" : "text-faint",
                   )}
                 >
@@ -202,7 +213,7 @@ export function TitleBar(p: Props) {
         {fade.right && <div className="pointer-events-none absolute inset-y-0 right-0 z-10 w-6 bg-[linear-gradient(to_left,var(--deep),transparent)]" />}
       </div>
       <Hint label="New session">
-        <IconButton className="w-9" onClick={p.onNew} aria-label="New session">
+        <IconButton onClick={p.onNew} aria-label="New session">
           <Icon name="plus" />
         </IconButton>
       </Hint>
