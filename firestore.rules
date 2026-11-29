@@ -1,0 +1,36 @@
+rules_version = '2';
+
+// Firecave cloud sync. One document per signed-in user at users/{uid}; nothing else is readable or writable.
+// Publish with: Firebase console -> Firestore Database -> Rules (paste this file), or `firebase deploy --only firestore:rules`.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    match /users/{uid} {
+      allow read, delete: if isOwner(uid);
+      allow create, update: if isOwner(uid) && validUserDoc(request.resource.data);
+    }
+
+    // Everything else, including subcollections of users/{uid}, is denied.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    // Shape check for the sync document. Firestore already caps a document at 1 MiB.
+    function validUserDoc(d) {
+      return d.keys().hasOnly(['v', 'deviceId', 'updatedAt', 'settings', 'prefs', 'theme', 'plugins', 'pluginsIsolate'])
+        && d.keys().hasAll(['v', 'updatedAt'])
+        && d.v is int && d.v >= 1 && d.v <= 1000
+        && (d.updatedAt is int || d.updatedAt is float || d.updatedAt is timestamp)
+        && (!('deviceId' in d) || (d.deviceId is string && d.deviceId.size() <= 128))
+        && (!('settings' in d) || d.settings is map)
+        && (!('prefs' in d) || d.prefs is map)
+        && (!('theme' in d) || d.theme == null || (d.theme is string && d.theme.size() <= 20000) || d.theme is map)
+        && (!('plugins' in d) || (d.plugins is list && d.plugins.size() <= 200) || (d.plugins is map && d.plugins.size() <= 200))
+        && (!('pluginsIsolate' in d) || d.pluginsIsolate is bool);
+    }
+  }
+}

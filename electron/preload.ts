@@ -24,17 +24,32 @@ const api: LocalClawApi = {
   settingsSet: (k, v) => ipcRenderer.invoke("settings:set", k, v),
   fsList: (root, rel) => ipcRenderer.invoke("fs:list", root, rel),
   fsRead: (root, rel) => ipcRenderer.invoke("fs:read", root, rel),
+  agentsStatus: (refresh) => ipcRenderer.invoke("agents:status", refresh === true),
   apiProvidersList: () => ipcRenderer.invoke("apiProviders:list"),
   apiProvidersSave: (p) => ipcRenderer.invoke("apiProviders:save", p),
   apiProvidersDelete: (id) => ipcRenderer.invoke("apiProviders:delete", id),
+  integrationsList: () => ipcRenderer.invoke("integrations:list"),
+  integrationsConnect: (id, values) => ipcRenderer.invoke("integrations:connect", id, values),
+  integrationsDisconnect: (id) => ipcRenderer.invoke("integrations:disconnect", id),
+  integrationsSetEnabled: (id, enabled) => ipcRenderer.invoke("integrations:setEnabled", id, enabled),
   pluginsList: () => ipcRenderer.invoke("plugins:list"),
   pluginsSave: (pl) => ipcRenderer.invoke("plugins:save", pl),
   pluginsDelete: (id) => ipcRenderer.invoke("plugins:delete", id),
   pluginsIsolate: (v) => ipcRenderer.invoke("plugins:isolate", v),
   setWindowTheme: (dark) => ipcRenderer.invoke("window:theme", dark),
+  authGoogle: (cfg) => ipcRenderer.invoke("auth:google", cfg),
+  authGithubStart: (cfg) => ipcRenderer.invoke("auth:githubStart", cfg),
+  authGithubWait: (cfg) => ipcRenderer.invoke("auth:githubWait", cfg),
+  authCancel: () => ipcRenderer.invoke("auth:cancel"),
   remoteGet: () => ipcRenderer.invoke("remote:get"),
   remoteSet: (cfg) => ipcRenderer.invoke("remote:set", cfg),
   remoteRegenerate: () => ipcRenderer.invoke("remote:regenerate"),
+  remoteSetTunnelToken: (token) => ipcRenderer.invoke("remote:setTunnelToken", token),
+  onRemoteChanged: (cb) => {
+    const h = () => cb();
+    ipcRenderer.on("remote:changed", h);
+    return () => ipcRenderer.removeListener("remote:changed", h);
+  },
   onRunMessage: (cb) => {
     const h = (_: unknown, m: RunMessage) => cb(m);
     ipcRenderer.on("claude:message", h);

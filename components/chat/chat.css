@@ -1,0 +1,244 @@
+/* Chat / session view styles adapted from opencode's session-ui (MIT, see THIRD_PARTY_NOTICES.md):
+   markdown.css, message-part.css, basic-tool.css and the composer lane. Colours come from the app tokens. */
+
+/* ---------- Markdown ---------- */
+.oc-md {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: break-word;
+  color: var(--foreground);
+  font-size: 14px;
+  line-height: 160%;
+  user-select: text;
+}
+.oc-md > :first-child { margin-top: 0; }
+.oc-md > :last-child { margin-bottom: 0; }
+.oc-md h1 { font-size: 17px; font-weight: 600; margin: 28px 0 12px; line-height: 150%; }
+.oc-md h2 { font-size: 15px; font-weight: 600; margin: 24px 0 10px; line-height: 150%; }
+.oc-md h3 { font-size: 14px; font-weight: 670; margin: 20px 0 8px; line-height: 150%; }
+.oc-md :is(h4, h5, h6) { font-size: 14px; font-weight: 530; color: var(--muted-foreground); margin: 20px 0 8px; }
+.oc-md :is(h1, h2, h3, h4, h5, h6) + :is(p, ul, ol, blockquote, div) { margin-top: 0; }
+.oc-md :is(strong, b) { font-weight: 670; }
+.oc-md p { margin: 0 0 12px; }
+.oc-md a { color: var(--primary); text-decoration: none; }
+.oc-md a:hover { text-decoration: underline; text-underline-offset: 2px; }
+.oc-md :is(ul, ol) { margin: 8px 0 12px; padding-inline-start: 32px; list-style-position: outside; }
+.oc-md ul { list-style-type: disc; }
+.oc-md ol { list-style-type: decimal; }
+.oc-md li { margin-bottom: 8px; }
+.oc-md li::marker { color: var(--muted-foreground); }
+.oc-md li > p:first-child { display: inline; margin: 0; }
+.oc-md li > p + p { display: block; margin-top: 0.5rem; }
+.oc-md li > :is(ul, ol) { margin: 0.25rem 0; padding-inline-start: 1rem; }
+.oc-md li > ol { padding-inline-start: 1.75rem; }
+.oc-md li:has(> input[type="checkbox"]) { position: relative; list-style-type: none; }
+.oc-md li > input[type="checkbox"] { position: absolute; top: 4px; inset-inline-start: -20px; margin: 0; }
+.oc-md blockquote {
+  border-inline-start: 0.5px solid var(--border);
+  margin: 1rem 0;
+  padding-inline-start: 0.5rem;
+  color: var(--muted-foreground);
+}
+.oc-md hr { border: none; height: 0; margin: 32px 0; }
+.oc-md :not(pre) > code {
+  font-family: var(--font-mono);
+  font-size: 0.93em;
+  font-weight: 530;
+  color: var(--foreground);
+  padding: 0 4px;
+  border-radius: 4px;
+  background: color-mix(in oklch, var(--foreground) 8%, transparent);
+}
+.oc-md a code { color: inherit; padding: 0; background: none; }
+.oc-md img { max-width: 100%; height: auto; border-radius: 4px; margin: 1.5rem 0; display: block; }
+
+/* Code blocks: a flat inset panel, actions revealed on hover in the top end corner. */
+.oc-md .oc-code { position: relative; direction: ltr; margin: 12px 0 24px; }
+.oc-md .oc-code pre {
+  margin: 0;
+  overflow: auto;
+  padding: 12px;
+  border-radius: 6px;
+  border: 0.5px solid var(--border);
+  background: var(--layer-1);
+  color: var(--hl-fg, var(--foreground));
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 20px;
+  scrollbar-width: none;
+}
+.oc-md .oc-code pre::-webkit-scrollbar { display: none; }
+.oc-md .oc-code pre code { font-family: inherit; background: transparent; padding: 0; color: inherit; font-weight: 440; }
+.oc-md .oc-code-toolbar {
+  position: absolute;
+  top: 4px;
+  inset-inline-end: 4px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  transition: opacity 0.15s ease;
+}
+.oc-md .oc-code-toolbar::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -3px -3px -8px -24px;
+  border-start-end-radius: 6px;
+  background: var(--layer-1);
+  mask-image: linear-gradient(to right, transparent, #000 24px), linear-gradient(#000 calc(100% - 8px), transparent);
+  mask-composite: intersect;
+  pointer-events: none;
+}
+.oc-md .oc-code-lang {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--faint);
+  padding-inline: 4px;
+}
+@media (hover: hover) {
+  .oc-md .oc-code-toolbar { opacity: 0; pointer-events: none; }
+  .oc-md .oc-code:hover .oc-code-toolbar,
+  .oc-md .oc-code-toolbar:focus-within { opacity: 1; pointer-events: auto; }
+}
+
+/* Tables: a raised body inside a muted frame that also holds the header. */
+.oc-md .oc-table {
+  margin: 16px 0;
+  overflow-x: auto;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--layer-1);
+  box-shadow: inset 0 0 0 0.5px var(--border);
+}
+.oc-md table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 440;
+  line-height: 18px;
+}
+.oc-md tbody { background: var(--background); box-shadow: var(--elev-raised); border-radius: 4px; }
+.oc-md :is(th, td) { text-align: start; vertical-align: top; }
+.oc-md th { padding: 8px 12px; color: var(--muted-foreground); font-weight: 530; }
+.oc-md td { padding: 10px 12px; }
+.oc-md tbody tr:not(:last-child) td { border-bottom: 0.5px solid var(--border); }
+
+/* ---------- Activity spinner (opencode's "soft radar": a 3x3 dot grid sweeping) ---------- */
+.oc-spinner {
+  display: inline-grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px;
+  width: 16px;
+  height: 16px;
+  padding: 2px;
+  flex-shrink: 0;
+  color: inherit;
+}
+.oc-spinner > i {
+  display: block;
+  border-radius: 1px;
+  background: currentColor;
+  opacity: 0.18;
+  animation: oc-radar 1.2s linear infinite;
+}
+@keyframes oc-radar {
+  0% { opacity: 1; }
+  45% { opacity: 0.18; }
+  100% { opacity: 0.18; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .oc-spinner > i { animation: none; opacity: 0.5; }
+}
+
+/* ---------- Tool rows ---------- */
+.oc-tool-trigger .oc-tool-arrow { opacity: 0; transition: opacity 0.15s ease; }
+.oc-tool-trigger:hover .oc-tool-arrow,
+.oc-tool-trigger:focus-visible .oc-tool-arrow,
+.oc-tool-trigger[aria-expanded="true"] .oc-tool-arrow { opacity: 1; }
+.oc-tool-arrow > svg { transform: rotate(-90deg); transition: transform 0.15s ease; }
+.oc-tool-trigger[aria-expanded="true"] .oc-tool-arrow > svg { transform: rotate(0deg); }
+
+/* Hover-revealed actions (message copy rows, shell copy). */
+@media (hover: hover) {
+  .oc-reveal { opacity: 0; pointer-events: none; transition: opacity 0.15s ease; }
+  .oc-reveal-host:hover .oc-reveal,
+  .oc-reveal-host:focus-within .oc-reveal { opacity: 1; pointer-events: auto; }
+}
+
+/* ---------- Composer ---------- */
+/* The thinking-effort chip hides at its default until the pointer is over the composer. */
+@media (hover: hover) {
+  .oc-composer:not(:hover) .oc-variant-default:not(:focus-visible, [data-popup-open]) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+.oc-composer-controls {
+  scrollbar-width: none;
+}
+.oc-composer-controls::-webkit-scrollbar { display: none; }
+.oc-slash { flex-shrink: 0; color: var(--faint); margin-inline: 5.5px; }
+.oc-slash::before { content: "/"; font-weight: 400; }
+
+/* Text shimmer for live activity labels (tool titles, "Thinking"). */
+@keyframes oc-shimmer { from { background-position: 150% 0; } to { background-position: -50% 0; } }
+.oc-shimmer {
+  background: linear-gradient(90deg, var(--faint) 35%, var(--foreground) 50%, var(--faint) 65%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: oc-shimmer 1.6s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .oc-shimmer { animation: none; color: var(--faint); background: none; }
+}
+
+/* ---------- Phones (below Tailwind's md) ---------- */
+@media (max-width: 767px) {
+  .oc-md { font-size: 15px; line-height: 160%; }
+  .oc-md h1 { font-size: 18px; }
+  .oc-md h2 { font-size: 16px; }
+  .oc-md h3, .oc-md :is(h4, h5, h6) { font-size: 15px; }
+  .oc-md :is(ul, ol) { padding-inline-start: 24px; }
+  /* Long URLs, paths and identifiers wrap instead of widening the page. */
+  .oc-md :is(a, p, li, blockquote), .oc-md :not(pre) > code { overflow-wrap: anywhere; }
+  /* Code keeps its lines and scrolls sideways inside its own box. */
+  .oc-md .oc-code pre {
+    font-size: 12.5px;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  .oc-md .oc-table { overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
+  .oc-md :is(td, th) { min-width: 10ch; }
+}
+
+/* Touch: no hover, so the code toolbar and tool-row chevrons are always shown; a tap gives feedback instead. */
+@media (hover: none) {
+  .oc-tool-trigger .oc-tool-arrow { opacity: 1; }
+  .oc-tool-trigger:active { background: var(--accent); }
+}
+/* Touch: the code actions sit in a small header strip instead of floating over the first line. */
+@media (hover: none) {
+  .oc-md .oc-code {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border: 0.5px solid var(--border);
+    border-radius: 6px;
+    background: var(--layer-1);
+  }
+  .oc-md .oc-code pre { border: 0; border-radius: 0; }
+  .oc-md .oc-code-toolbar {
+    position: static;
+    order: -1;
+    height: 36px;
+    padding-inline: 8px 0;
+    border-bottom: 0.5px solid var(--border);
+  }
+  .oc-md .oc-code-toolbar::before { display: none; }
+  .oc-md .oc-code-toolbar > :last-child { margin-inline-start: auto; }
+}

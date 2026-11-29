@@ -3,6 +3,8 @@
 import { uid } from "@/lib/utils";
 import { getApi, getToken, isRemote, verifyToken } from "@/lib/transport";
 import { RemoteLogin } from "@/components/RemoteLogin";
+import { startCloudSync } from "@/lib/cloud";
+import { onCloudApplied } from "@/lib/cloud-events";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/Icon";
 import type { AppMode, ClaudeStatus, Effort, ProviderId, ProviderStatus, RunMessage, Settings } from "@/shared/types";
@@ -19,7 +21,13 @@ import { Message } from "@/components/chat/Message";
 import { ruleFor } from "@/components/chat/ToolCard";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { IconButton } from "@/components/shell/IconButton";
+import { EmptyAvatar, ProjectAvatar } from "@/components/shell/ProjectAvatar";
 import { useTheme } from "@/lib/theme";
+import { useIsMobile } from "@/lib/use-mobile";
+import { MobileDrawer } from "@/components/shell/MobileDrawer";
+import { MobileHeader, type MobilePanelKind } from "@/components/shell/MobileHeader";
+import type { PanelTab } from "@/components/RightPanel";
 
 export default function Home() {
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -28,9 +36,8 @@ export default function Home() {
 
   useEffect(() => {
     if (!isRemote()) return setAuthed(true);
-    const t = getToken();
-    if (!t) return setAuthed(false);
-    void verifyToken(t).then((err) => setAuthed(!err));
+    // Internet access has no token: a stored Google session alone may be enough, so always ask the server.
+    void verifyToken(getToken()).then((err) => setAuthed(!err));
   }, []);
 
   useEffect(() => {
@@ -38,6 +45,10 @@ export default function Home() {
     const api = getApi();
     if (api) api.settingsGet().then(setSettings);
     else setSettings({});
+    if (isRemote()) return;
+    // Desktop: cloud sync (signed-in users get their settings and plugins on every computer).
+    startCloudSync();
+    return onCloudApplied(() => void getApi()?.settingsGet().then(setSettings));
   }, [authed]);
 
   const change = useCallback((key: string, value: string) => {
@@ -67,9 +78,11 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   const [panel, setPanel] = useState(true);
   const [showSettings, setShowSettings] = useState<SettingsPageId | null>(null);
   const [sidebar, setSidebar] = useState(false);
+  /** Bumped by the titlebar search button: opens the sidebar with its search field focused. */
+  const [searchRequest, setSearchRequest] = useState(0);
   const [sidebarWidth, setSidebarWidth] = usePaneWidth("localclaw.sidebarWidth", 264, 180, 480);
   /** Asks the right panel to open a tab (e.g. Context when the usage readout is clicked). */
-  const [panelRequest, setPanelRequest] = useState<{ kind: "context"; n: number } | null>(null);
+  const [panelRequest, setPanelRequest] = useState<{ kind: PanelTab; n: number } | null>(null);
   const [panelWidth, setPanelWidth] = usePaneWidth("localclaw.panelWidth", 320, 260, 640);
   /** Sessions shown as tabs in the title bar (opencode "top tabs" layout), remembered per device. */
   const [openTabs, setOpenTabs] = useState<string[]>(() => {
@@ -79,13 +92,54 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
       return [];
     }
   });
-  const small = () => typeof window !== "undefined" && window.innerWidth < 768;
-
-  // Start with the sidebar closed on phones and narrow windows.
-  useEffect(() => {
-    if (small()) setSidebar(false);
-  }, []);
+  /** Phone layout (< 768px): header + drawers instead of the titlebar, sidebar and side panel. */
+  const mobile = useIsMobile();
+  /** Phones: the sessions drawer (left) and the side-panel sheet (bottom). Separate from the desktop pane state. */
+  const [drawer, setDrawer] = useState(false);
+  const [sheet, setSheet] = useState(false);
   const { theme, setTheme, toggle: toggleTheme } = useTheme();
+
+  // Leaving the phone layout closes its drawers.
+  useEffect(() => {
+    if (mobile) return;
+    setDrawer(false);
+    setSheet(false);
+  }, [mobile]);
+
+  // Browser chrome (phone status bar) takes the app's surface colour.
+  useEffect(() => {
+    const color = getComputedStyle(document.documentElement).getPropertyValue(mobile ? "--background" : "--deep").trim();
+    if (!color) return;
+    document.querySelectorAll('meta[name="theme-color"]').forEach((m) => {
+      m.setAttribute("content", color);
+      m.removeAttribute("media");
+    });
+  }, [theme, mobile]);
+
+  // Phones: size the app to the visible viewport so the composer stays above the on-screen keyboard even where
+  // interactive-widget=resizes-content is not supported (iOS Safari), and drop the home-indicator inset while typing.
+  useEffect(() => {
+    if (!mobile) return;
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const root = document.documentElement;
+    const sync = () => {
+      if (vv.scale > 1.01) return; // pinch-zoomed: leave the layout alone
+      root.style.setProperty("--app-height", `${Math.round(vv.height)}px`);
+      if (window.innerHeight - vv.height > 120) root.dataset.keyboard = "";
+      else delete root.dataset.keyboard;
+      if (vv.offsetTop > 0 || window.scrollY > 0) window.scrollTo(0, 0);
+    };
+    sync();
+    vv.addEventListener("resize", sync);
+    vv.addEventListener("scroll", sync);
+    return () => {
+      vv.removeEventListener("resize", sync);
+      vv.removeEventListener("scroll", sync);
+      root.style.removeProperty("--app-height");
+      delete root.dataset.keyboard;
+    };
+  }, [mobile]);
   const activeRun = useRef<{ runId: string; convId: string } | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
@@ -333,6 +387,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
 
   function switchMode(next: AppMode) {
     if (running || next === mode) return;
+    setShowSettings(null);
     const latest = [...list].filter((c) => (c.mode ?? "code") === next).sort((a, b) => b.updatedAt - a.updatedAt)[0];
     if (latest) setActiveId(latest.id);
     else create(next === "code" ? settings.defaultDir || null : null, conv!.model, next);
@@ -367,6 +422,12 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   // Tabs in the title bar: the open sessions, in the order they were opened.
   const tabs = openTabs.map((id) => list.find((c) => c.id === id)).filter((c): c is Conversation => !!c && (c.mode ?? "code") === mode);
 
+  /** Close several tabs at once (titlebar context menu), switching to `keep` if the active one goes. */
+  function closeTabs(ids: string[], keep: string) {
+    setOpenTabs((t) => t.filter((x) => !ids.includes(x)));
+    if (activeId && ids.includes(activeId)) setActiveId(keep);
+  }
+
   function closeTab(id: string) {
     const idx = openTabs.indexOf(id);
     const rest = openTabs.filter((t) => t !== id);
@@ -380,7 +441,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
 
   const composer = (
     <Composer
-      className={empty ? "max-w-none px-0 pb-0" : undefined}
+      className={empty && !mobile ? "max-w-none px-0 pb-0" : undefined}
       value={input}
       onChange={setInput}
       onSend={send}
@@ -416,44 +477,185 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   const usage = conv.stats;
   const project = conv.cwd ? (conv.cwd.split(/[\\/]/).pop() ?? conv.cwd) : null;
 
+  const newSession = () => {
+    if (running) return;
+    create(mode === "code" ? settings.defaultDir || conv.cwd : null, conv.model, mode);
+    setShowSettings(null);
+  };
+
+  if (mobile) {
+    const closeDrawer = () => setDrawer(false);
+    const notReady = !ready && status != null ? (status.installed ? "Not signed in" : "Claude Code not found") : null;
+    const usageText = usage ? `${usage.tokens >= 1000 ? `${Math.round(usage.tokens / 1000)}k` : usage.tokens} · $${usage.cost.toFixed(2)}` : null;
+    return (
+      <TooltipProvider delay={300}>
+        {/* Phone layout: full-bleed session, 48px header, composer pinned to the bottom above the safe area. */}
+        <div data-layout="mobile" className="flex h-[var(--app-height,100dvh)] flex-col overflow-hidden bg-background text-foreground">
+          {showSettings ? (
+            <div className="flex min-h-0 flex-1 flex-col bg-deep pt-safe pr-safe pb-safe pl-safe">
+              <SettingsPage
+                key={showSettings}
+                initial={showSettings}
+                settings={settings}
+                status={status}
+                theme={theme}
+                onTheme={setTheme}
+                onChange={onSetting}
+                onBack={() => setShowSettings(null)}
+              />
+            </div>
+          ) : (
+            <>
+              <MobileHeader
+                title={empty ? "New session" : conv.title}
+                project={project}
+                mode={mode}
+                warning={notReady}
+                busy={running || busyHere}
+                usage={usageText}
+                panels={mode === "code" ? ["files", "changes", "activity", "context"] : ["context"]}
+                theme={theme}
+                locked={running}
+                onMenu={() => setDrawer(true)}
+                onNew={newSession}
+                onMode={switchMode}
+                onPanel={(k: MobilePanelKind) => {
+                  setPanelRequest({ kind: k, n: Date.now() });
+                  setSheet(true);
+                }}
+                onSettings={() => setShowSettings("preferences")}
+                onToggleTheme={toggleTheme}
+              />
+
+              <main data-slot="session-frame" className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-safe pl-safe">
+                {empty ? (
+                  // The wordmark sits in the free space above the composer, never under it.
+                  <div className="flex min-h-full items-center justify-center px-4 py-6">
+                    <Wordmark className="w-[560px] max-w-[70vw] text-layer-4 dark:text-layer-3" />
+                  </div>
+                ) : (
+                  <div className="mx-auto max-w-[744px] space-y-5 px-3 py-4">
+                    {conv.messages.map((m, i) => (
+                      <Message key={m.id} message={m} isLast={i === lastIdx} running={running || busyHere} onRegenerate={regenerate} onAllow={allow} onReject={reject} />
+                    ))}
+                    <div ref={endRef} />
+                  </div>
+                )}
+              </main>
+
+              {log.length > 0 && (
+                <div className="w-full shrink-0 px-3 pb-2">
+                  <pre className="max-h-20 overflow-auto rounded-[6px] bg-destructive-bg px-3 py-1.5 font-mono text-xs text-destructive shadow-[inset_0_0_0_0.5px_var(--border-muted)]">{log.slice(-4).join("\n")}</pre>
+                </div>
+              )}
+
+              <div data-slot="mobile-composer" className="shrink-0 pr-safe pb-safe pl-safe">
+                {composer}
+                {empty && mode === "code" && (
+                  <div className="pb-2">
+                    <ProjectPicker mobile cwd={conv.cwd} recent={recent} onPick={setFolder} onBrowse={pickFolder} onNone={() => setFolder(null)} />
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+
+          <MobileDrawer side="left" open={drawer} onOpenChange={setDrawer} label="Sessions">
+            <Sidebar
+              mobile
+              list={list.filter((c) => (c.mode ?? "code") === mode)}
+              activeId={activeId}
+              busy={running}
+              busyIds={busyIds}
+              searchRequest={searchRequest}
+              theme={theme}
+              onSelect={(id) => {
+                setActiveId(id);
+                setShowSettings(null);
+                closeDrawer();
+              }}
+              onNew={() => {
+                newSession();
+                closeDrawer();
+              }}
+              onDelete={(id) => {
+                setOpenTabs((t) => t.filter((x) => x !== id));
+                remove(id);
+              }}
+              onCollapse={closeDrawer}
+              onSettings={() => {
+                setShowSettings("preferences");
+                closeDrawer();
+              }}
+              onPlugins={() => {
+                setShowSettings("extensions");
+                closeDrawer();
+              }}
+              onPairing={() => {
+                setShowSettings("pairing");
+                closeDrawer();
+              }}
+              onToggleTheme={toggleTheme}
+            />
+          </MobileDrawer>
+
+          <MobileDrawer side="bottom" open={sheet} onOpenChange={setSheet} label="Side panel">
+            <RightPanel mobile conv={conv} running={running || busyHere} onClose={() => setSheet(false)} request={panelRequest} />
+          </MobileDrawer>
+        </div>
+      </TooltipProvider>
+    );
+  }
+
   return (
-    <TooltipProvider>
-      <div className="flex h-screen flex-col overflow-hidden bg-deep">
-        {!small() && (
-          <TitleBar
-            tabs={tabs}
-            activeId={activeId}
-            busyIds={busyIds}
-            onSelect={(id) => !running && setActiveId(id)}
-            onClose={(id) => !running && closeTab(id)}
-            onNew={() => !running && create(mode === "code" ? settings.defaultDir || conv.cwd : null, conv.model, mode)}
-            onToggleSidebar={() => setSidebar((s) => !s)}
-            onSearch={() => setSidebar(true)}
-            onSettings={() => setShowSettings("preferences")}
-            nativeControls={!!api?.setWindowTheme}
-            platform={api?.platform}
-            mode={mode}
-            onMode={switchMode}
-          />
-        )}
+    <TooltipProvider delay={300}>
+      <div className="flex h-screen flex-col overflow-hidden bg-deep text-foreground">
+        <TitleBar
+          tabs={tabs}
+          activeId={activeId}
+          busyIds={busyIds}
+          onSelect={(id) => {
+            if (running) return;
+            setActiveId(id);
+            setShowSettings(null);
+          }}
+          onClose={(id) => !running && closeTab(id)}
+          onCloseTabs={(ids, keep) => !running && closeTabs(ids, keep)}
+          onNew={() => {
+            if (running) return;
+            create(mode === "code" ? settings.defaultDir || conv.cwd : null, conv.model, mode);
+            setShowSettings(null);
+          }}
+          onToggleSidebar={() => setSidebar((s) => !s)}
+          sidebarOpen={sidebar}
+          onSearch={() => {
+            setSidebar(true);
+            setSearchRequest((n) => n + 1);
+          }}
+          onSettings={() => setShowSettings("preferences")}
+          nativeControls={!!api?.setWindowTheme}
+          platform={api?.platform}
+          mode={mode}
+          onMode={switchMode}
+        />
 
         <div className="flex min-h-0 flex-1 gap-2 p-2 md:pt-0">
           {sidebar && (
-            <div className="fixed inset-0 z-40 flex bg-deep md:static md:z-auto md:bg-transparent">
+            <div className="fixed inset-0 z-40 flex bg-deep md:static md:z-auto md:-mb-2 md:-ml-2 md:bg-transparent">
               <Sidebar
                 list={list.filter((c) => (c.mode ?? "code") === mode)}
                 activeId={activeId}
                 busy={running}
+                busyIds={busyIds}
+                searchRequest={searchRequest}
                 theme={theme}
                 onSelect={(id) => {
                   setActiveId(id);
                   setShowSettings(null);
-                  if (small()) setSidebar(false);
                 }}
                 onNew={() => {
                   create(mode === "code" ? settings.defaultDir || conv.cwd : null, conv.model, mode);
                   setShowSettings(null);
-                  if (small()) setSidebar(false);
                 }}
                 onDelete={(id) => {
                   setOpenTabs((t) => t.filter((x) => x !== id));
@@ -466,8 +668,8 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
                 onToggleTheme={toggleTheme}
                 width={sidebarWidth}
               />
-              <button aria-label="Close sidebar" className="flex-1 bg-black/50 md:hidden" onClick={() => setSidebar(false)} />
-              <ResizeHandle side="right" width={sidebarWidth} onWidth={setSidebarWidth} />
+              <button aria-label="Close sidebar" className="flex-1 bg-scrim md:hidden" onClick={() => setSidebar(false)} />
+              <ResizeHandle side="right" width={sidebarWidth} onWidth={setSidebarWidth} defaultWidth={264} />
             </div>
           )}
 
@@ -484,45 +686,38 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
             />
           ) : (
             <>
-              <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-[10px] bg-background shadow-raised">
+              <div data-slot="session-frame" className="relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-[10px] bg-background shadow-raised">
                 {!empty && (
-                <header className="flex h-12 shrink-0 items-center gap-2 px-4">
-                  {small() && (
-                    <button onClick={() => setSidebar(true)} aria-label="Sessions" className="flex size-7 items-center justify-center rounded-[6px] text-faint hover:bg-accent">
-                      <Icon name="menu" />
-                    </button>
-                  )}
-                  <div className="flex min-w-0 items-center gap-1.5 text-[13px]">
-                    <span className="flex size-4 shrink-0 items-center justify-center rounded-[4px] bg-layer-4 text-[10px] font-semibold uppercase">
-                      {(project ?? (mode === "chat" ? "C" : "L"))[0]}
-                    </span>
+                <header data-slot="session-header" className="flex h-11 shrink-0 items-center gap-2 pr-3 pl-4">
+                  <div className="flex min-w-0 items-center gap-1.5 text-[13px] leading-4">
+                    {project ? <ProjectAvatar name={project} /> : <EmptyAvatar />}
                     <span className="shrink-0 text-muted-foreground">{project ?? (mode === "chat" ? "Chat" : "No project")}</span>
                     <span className="text-faint">/</span>
-                    <span className="truncate font-medium">{empty ? "New session" : conv.title}</span>
-                    <button onClick={() => setSidebar(true)} aria-label="Session options" className="flex size-6 items-center justify-center rounded-[6px] text-faint hover:bg-accent hover:text-foreground">
+                    <span className="truncate font-medium text-foreground" dir="auto">{empty ? "New session" : conv.title}</span>
+                    <IconButton size="normal" onClick={() => setSidebar(true)} aria-label="Session options">
                       <Icon name="outline-dots" />
-                    </button>
+                    </IconButton>
                   </div>
-                  <div className="ml-auto flex items-center gap-3">
-                    {!ready && status != null && <span className="text-[13px] text-destructive">{status.installed ? "Not signed in" : "Claude Code not found"}</span>}
+                  <div className="ml-auto flex items-center gap-1">
+                    {!ready && status != null && <span className="mr-2 text-[13px] text-destructive">{status.installed ? "Not signed in" : "Claude Code not found"}</span>}
                     {usage && (
                       <button
                         onClick={() => {
                           setPanel(true);
                           setPanelRequest({ kind: "context", n: Date.now() });
                         }}
-                        className="flex h-7 items-center gap-1.5 rounded-[6px] px-2 text-[13px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                        className="flex h-7 items-center gap-1.5 rounded-[6px] px-2 text-[13px] text-muted-foreground tabular-nums outline-none hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring active:bg-pressed"
                         title="Context used by the last turn, and total cost so far"
                       >
-                        <span className="size-3.5 rounded-full border-[1.5px] border-faint" />
+                        <ContextRing value={usage.contextWindow ? usage.tokens / usage.contextWindow : 0} />
                         {usage.tokens >= 1000 ? `${Math.round(usage.tokens / 1000)}k` : usage.tokens}
                         <span className="text-faint">·</span>${usage.cost.toFixed(2)}
                       </button>
                     )}
                     {mode === "code" && !panel && (
-                      <button onClick={() => setPanel(true)} aria-label="Show panel" className="hidden size-7 items-center justify-center rounded-[6px] text-faint hover:bg-accent hover:text-foreground lg:flex">
+                      <IconButton onClick={() => setPanel(true)} aria-label="Show panel" className="hidden lg:inline-flex">
                         <Icon name="layout-right" />
-                      </button>
+                      </IconButton>
                     )}
                   </div>
                 </header>
@@ -532,12 +727,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
                   {empty ? (
                     // opencode-style new session: big blocky wordmark, the composer, then the project row.
                     <div className="flex min-h-full flex-col items-center justify-center px-4 pb-24">
-                      {small() && (
-                        <button onClick={() => setSidebar(true)} aria-label="Sessions" className="absolute left-4 top-4 flex size-7 items-center justify-center rounded-[6px] text-faint hover:bg-accent">
-                          <Icon name="menu" />
-                        </button>
-                      )}
-                      <Wordmark className="mb-9 w-[560px] max-w-[70%] text-layer-2" />
+                      <Wordmark className="mb-9 w-[560px] max-w-[70%] text-layer-4 dark:text-layer-3" />
                       <div className="w-full max-w-[880px]">
                         {composer}
                         {mode === "code" && <ProjectPicker cwd={conv.cwd} recent={recent} onPick={setFolder} onBrowse={pickFolder} onNone={() => setFolder(null)} />}
@@ -555,7 +745,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
 
                 {log.length > 0 && (
                   <div className="mx-auto w-full max-w-[744px] px-4 pb-2">
-                    <pre className="max-h-20 overflow-auto rounded-[6px] bg-destructive/10 px-3 py-1.5 font-mono text-xs text-destructive">{log.slice(-4).join("\n")}</pre>
+                    <pre className="max-h-20 overflow-auto rounded-[6px] bg-destructive-bg px-3 py-1.5 font-mono text-xs text-destructive shadow-[inset_0_0_0_0.5px_var(--border-muted)]">{log.slice(-4).join("\n")}</pre>
                   </div>
                 )}
 
@@ -564,7 +754,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
 
               {(mode === "code" || panelRequest) && panel && !empty && (
                 <>
-                  <ResizeHandle side="left" width={panelWidth} onWidth={setPanelWidth} />
+                  <ResizeHandle side="left" width={panelWidth} onWidth={setPanelWidth} defaultWidth={320} className="-mx-2" />
                   <RightPanel conv={conv} running={running || busyHere} onClose={() => setPanel(false)} width={panelWidth} request={panelRequest} />
                 </>
               )}
@@ -573,5 +763,18 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
         </div>
       </div>
     </TooltipProvider>
+  );
+}
+
+/** opencode's context usage ring: a faint track with the used share drawn in the icon colour. */
+function ContextRing({ value }: { value: number }) {
+  const r = 5.5;
+  const c = 2 * Math.PI * r;
+  const v = Math.max(0, Math.min(1, value));
+  return (
+    <svg viewBox="0 0 14 14" className="size-3.5 shrink-0 -rotate-90" aria-hidden>
+      <circle cx="7" cy="7" r={r} fill="none" stroke="var(--border-strong)" strokeWidth="1.5" />
+      {v > 0 && <circle cx="7" cy="7" r={r} fill="none" stroke={v > 0.85 ? "var(--warning)" : "var(--icon)"} strokeWidth="1.5" strokeDasharray={`${v * c} ${c}`} strokeLinecap="round" />}
+    </svg>
   );
 }

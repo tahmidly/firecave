@@ -1,7 +1,13 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
 import type { Conversation } from "@/shared/types";
 import { Icon } from "@/components/Icon";
+import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
+import { ContextMenu } from "@/components/shell/ContextMenu";
+import { Hint } from "@/components/shell/Hint";
+import { IconButton } from "@/components/shell/IconButton";
+import { EmptyAvatar, ProjectAvatar, folderName } from "@/components/shell/ProjectAvatar";
 import { cn } from "@/lib/utils";
 
 interface Props {
@@ -10,8 +16,12 @@ interface Props {
   busyIds: string[];
   onSelect: (id: string) => void;
   onClose: (id: string) => void;
+  /** Close several tabs at once, keeping `keep` open (context menu: close others / to the right). */
+  onCloseTabs?: (ids: string[], keep: string) => void;
   onNew: () => void;
   onToggleSidebar: () => void;
+  /** Whether the session sidebar is showing (draws the toggle as pressed). */
+  sidebarOpen?: boolean;
   onSearch: () => void;
   onSettings: () => void;
   /** Leave room on the right for the native window buttons (desktop app only). */
@@ -22,24 +32,62 @@ interface Props {
   onMode: (m: "chat" | "code") => void;
 }
 
-/** opencode-style top bar: menu, sessions, search, one tab per open session, then "+". Doubles as the window drag area. */
+/**
+ * opencode's titlebar (horizontal tabs layout): sidebar toggle, search and settings, the Chat / Code switch, one tab per
+ * open session, then "+". The empty space doubles as the window drag area.
+ */
 export function TitleBar(p: Props) {
-  const iconBtn =
-    "flex size-7 shrink-0 items-center justify-center rounded-[6px] text-faint transition-colors hover:bg-accent hover:text-foreground [-webkit-app-region:no-drag]";
-  return (
-    <div className={cn("flex h-11 shrink-0 items-center gap-1 pl-3 [-webkit-app-region:drag]", !p.nativeControls ? "pr-3" : p.platform === "darwin" ? "pl-[84px] pr-3" : "pr-[150px]")}>
-      <button className={iconBtn} onClick={p.onToggleSidebar} aria-label="Sessions">
-        <Icon name="menu" />
-      </button>
-      <button className={iconBtn} onClick={p.onSettings} aria-label="Settings">
-        <Icon name="grid-plus" />
-      </button>
-      <button className={iconBtn} onClick={p.onSearch} aria-label="Search sessions">
-        <Icon name="magnifying-glass" />
-      </button>
+  const scroller = useRef<HTMLDivElement>(null);
+  const [fade, setFade] = useState({ left: false, right: false });
 
-      {/* Chat / Code as tabs, like a segmented switch. */}
-      <div role="tablist" className="ml-1 flex shrink-0 items-center rounded-[8px] bg-layer-2 p-0.5 [-webkit-app-region:no-drag]">
+  // Feather the strip's edges while tabs overflow, like opencode.
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const update = () => setFade({ left: el.scrollLeft > 0, right: el.scrollWidth - el.clientWidth - el.scrollLeft > 1 });
+    update();
+    el.addEventListener("scroll", update, { passive: true });
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => {
+      el.removeEventListener("scroll", update);
+      ro.disconnect();
+    };
+  }, [p.tabs.length]);
+
+  // Keep the active tab in view.
+  useEffect(() => {
+    scroller.current?.querySelector<HTMLElement>("[data-active=true]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [p.activeId]);
+
+  return (
+    <header
+      data-slot="titlebar"
+      className={cn(
+        "relative flex h-10 shrink-0 select-none items-center gap-1.5 bg-deep pl-2 [-webkit-app-region:drag]",
+        !p.nativeControls ? "pr-3" : p.platform === "darwin" ? "pl-[84px] pr-3" : "pr-[150px]",
+      )}
+    >
+      <div className="-mr-0.5 flex shrink-0 items-center gap-0.5">
+        <Hint label={p.sidebarOpen ? "Hide sidebar" : "Show sidebar"}>
+          <IconButton className="w-9" onClick={p.onToggleSidebar} aria-label="Toggle sidebar" aria-pressed={p.sidebarOpen}>
+            <Icon name={p.sidebarOpen ? "sidebar-active" : "sidebar"} />
+          </IconButton>
+        </Hint>
+        <Hint label="Search sessions">
+          <IconButton className="w-9" onClick={p.onSearch} aria-label="Search sessions">
+            <Icon name="magnifying-glass" />
+          </IconButton>
+        </Hint>
+        <Hint label="Settings">
+          <IconButton className="w-9" onClick={p.onSettings} aria-label="Settings">
+            <Icon name="settings-gear" />
+          </IconButton>
+        </Hint>
+      </div>
+
+      {/* Chat / Code as a segmented switch. */}
+      <div role="tablist" aria-label="Mode" className="flex shrink-0 items-center gap-0.5 rounded-[8px] bg-layer-2 p-0.5 [-webkit-app-region:no-drag]">
         {(
           [
             ["chat", "Chat", "prompt"],
@@ -48,12 +96,13 @@ export function TitleBar(p: Props) {
         ).map(([id, label, icon]) => (
           <button
             key={id}
+            type="button"
             role="tab"
             aria-selected={p.mode === id}
             onClick={() => p.onMode(id)}
             className={cn(
-              "flex h-6 items-center gap-1.5 rounded-[6px] px-2.5 text-[13px] transition-colors",
-              p.mode === id ? "bg-background font-medium text-foreground shadow-btn" : "text-faint hover:text-foreground",
+              "flex h-6 items-center gap-1.5 rounded-[6px] px-2 text-[13px] font-medium outline-none transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+              p.mode === id ? "bg-background text-foreground shadow-btn dark:bg-layer-3" : "text-faint hover:text-foreground",
             )}
           >
             <Icon name={icon} size={14} />
@@ -61,43 +110,97 @@ export function TitleBar(p: Props) {
           </button>
         ))}
       </div>
-      <div className="mx-1 h-4 w-px shrink-0 bg-border" />
+      <div className="h-4 w-px shrink-0 bg-border-muted" />
 
-      <div className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
-        {p.tabs.map((c) => {
-          const active = c.id === p.activeId;
-          const project = c.cwd ? (c.cwd.split(/[\\/]/).pop() ?? "") : "";
-          return (
-            <div
-              key={c.id}
-              onClick={() => p.onSelect(c.id)}
-              title={c.cwd ?? c.title}
-              className={cn(
-                "group flex h-7 w-56 min-w-28 shrink cursor-pointer items-center gap-2 rounded-[6px] pl-1.5 pr-1 text-[13px] [-webkit-app-region:no-drag]",
-                active ? "bg-layer-2 font-medium text-foreground" : "text-faint hover:bg-accent hover:text-foreground",
-              )}
-            >
-              <span className="flex size-4 shrink-0 items-center justify-center rounded-[4px] bg-layer-4 text-[10px] font-semibold uppercase text-foreground">
-                {p.busyIds.includes(c.id) ? <span className="size-2 animate-spin rounded-full border border-foreground border-t-transparent" /> : (project || c.title)[0] ?? "?"}
-              </span>
-              <span className="min-w-0 flex-1 truncate">{c.messages.length === 0 ? "New session" : c.title}</span>
-              <button
-                aria-label="Close tab"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  p.onClose(c.id);
-                }}
-                className={cn("flex size-5 items-center justify-center rounded-[4px] text-faint hover:text-foreground", !active && "opacity-0 group-hover:opacity-100")}
+      <div className="relative min-w-0">
+        <div ref={scroller} role="tablist" aria-label="Open sessions" className="no-scrollbar flex min-w-0 items-center gap-1.5 overflow-x-auto [-webkit-app-region:no-drag]">
+          {p.tabs.map((c, i) => {
+            const active = c.id === p.activeId;
+            const busy = p.busyIds.includes(c.id);
+            const project = c.cwd ? folderName(c.cwd) : "";
+            const title = c.messages.length === 0 ? "New session" : c.title;
+            const others = p.tabs.filter((t) => t.id !== c.id).map((t) => t.id);
+            const after = p.tabs.slice(i + 1).map((t) => t.id);
+            return (
+              <ContextMenu
+                key={c.id}
+                menu={
+                  <>
+                    <DropdownMenuItem onClick={() => p.onClose(c.id)}>Close tab</DropdownMenuItem>
+                    <DropdownMenuItem disabled={!p.onCloseTabs || others.length === 0} onClick={() => p.onCloseTabs?.(others, c.id)}>
+                      Close other tabs
+                    </DropdownMenuItem>
+                    <DropdownMenuItem disabled={!p.onCloseTabs || after.length === 0} onClick={() => p.onCloseTabs?.(after, c.id)}>
+                      Close tabs to the right
+                    </DropdownMenuItem>
+                    {c.cwd && (
+                      <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem onClick={() => void navigator.clipboard?.writeText(c.cwd ?? "")}>Copy project path</DropdownMenuItem>
+                      </>
+                    )}
+                  </>
+                }
               >
-                <Icon name="close" size={14} />
-              </button>
-            </div>
-          );
-        })}
+                <div
+                  role="tab"
+                  aria-selected={active}
+                  data-active={active}
+                  data-state={active ? "pressed" : undefined}
+                  tabIndex={0}
+                  title={c.cwd ? `${project} · ${title}` : title}
+                  onMouseDown={(e) => {
+                    // opencode switches on press, not release.
+                    if (e.button === 0) p.onSelect(c.id);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      p.onSelect(c.id);
+                    }
+                  }}
+                  onAuxClick={(e) => {
+                    if (e.button !== 1) return;
+                    e.preventDefault();
+                    p.onClose(c.id);
+                  }}
+                  className={cn(
+                    "oc-row group relative flex h-7 w-56 min-w-7 max-w-56 shrink items-center gap-1.5 overflow-hidden rounded-[6px] px-1.5 text-[13px] font-medium whitespace-nowrap outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+                    active ? "text-foreground" : "text-faint",
+                  )}
+                >
+                  {project ? <ProjectAvatar name={project} /> : <EmptyAvatar />}
+                  <span className="min-w-0 flex-1 overflow-hidden pr-5 leading-4 text-clip [mask-image:linear-gradient(to_right,black_calc(100%-16px),transparent)]">{title}</span>
+                  {busy && (
+                    <span className="pointer-events-none absolute inset-y-0 right-1 my-auto flex size-5 items-center justify-center group-hover:opacity-0">
+                      <span className="oc-activity" />
+                    </span>
+                  )}
+                  <IconButton
+                    size="small"
+                    aria-label="Close tab"
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      p.onClose(c.id);
+                    }}
+                    className="absolute inset-y-0 right-1 my-auto opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                  >
+                    <Icon name="close" size={14} />
+                  </IconButton>
+                </div>
+              </ContextMenu>
+            );
+          })}
+        </div>
+        {fade.left && <div className="pointer-events-none absolute inset-y-0 left-0 z-10 w-6 bg-[linear-gradient(to_right,var(--deep),transparent)]" />}
+        {fade.right && <div className="pointer-events-none absolute inset-y-0 right-0 z-10 w-6 bg-[linear-gradient(to_left,var(--deep),transparent)]" />}
       </div>
-      <button className={iconBtn} onClick={p.onNew} aria-label="New session">
-        <Icon name="plus" />
-      </button>
-    </div>
+      <Hint label="New session">
+        <IconButton className="w-9" onClick={p.onNew} aria-label="New session">
+          <Icon name="plus" />
+        </IconButton>
+      </Hint>
+    </header>
   );
 }

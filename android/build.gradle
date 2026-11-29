@@ -1,0 +1,5 @@
+// Firecave for Android: a Trusted Web Activity that opens the desktop app's remote page in Chrome.
+// Built in GitHub Actions only (see .github/workflows/release.yml); no Gradle wrapper is checked in.
+plugins {
+    id "com.android.application" version "8.7.3" apply false
+}

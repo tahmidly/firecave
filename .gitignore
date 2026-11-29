@@ -8,3 +8,5 @@ release
 tsconfig.tsbuildinfo
 .env*
 *.log
+!.env.example
+!.env.production

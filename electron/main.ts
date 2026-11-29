@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, net, protocol, safeStorage, shell } from "electron";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
@@ -7,10 +7,17 @@ import { cancelAll, cancelRun, getStatus, providersStatus, startRun } from "./cl
 import { deleteConversation, deletePlugin, getSettings, knownProjectRoots, listConversations, listPlugins, saveConversation, savePlugin, setSetting } from "./db";
 import { approveRoot, isApprovedRoot, listDir, readFileSafe } from "./fs-safe";
 import { RemoteServer, newToken } from "./remote";
+import { TunnelManager } from "./tunnel";
 import { deleteApiProvider, listApiProviders, saveApiProvider } from "./api-providers";
-import type { Conversation, Plugin, SyncMessage, PluginsState, RemoteConfig, RemoteInfo, RunMessage, RunOptions } from "../shared/types";
+import { agentsStatus } from "./agents";
+import { addIntegrationMcpServers, connectIntegration, disconnectIntegration, listIntegrations, setIntegrationEnabled } from "./integrations";
+import { cancelSignIn, githubStart, githubWait, signInWithGoogle } from "./oauth";
+import type { Conversation, Plugin, SyncMessage, PluginsState, RemoteConfig, RemoteInfo, RunMessage, RunOptions, TunnelStatus } from "../shared/types";
 
-const REMOTE_DEFAULT: RemoteConfig = { enabled: false, access: "lan", port: 3777 };
+const REMOTE_DEFAULT: RemoteConfig = { enabled: false, access: "lan", port: 3777, requireGoogle: false, allowedEmails: [] };
+/** Encrypted named-tunnel token. The "apiKey:" prefix keeps it out of settings:get. */
+const TUNNEL_TOKEN_KEY = "apiKey:cloudflare-tunnel";
+const MAX_ALLOWED_EMAILS = 20;
 const SETTING_KEYS = new Set(["permissionMode", "defaultDir", "defaultModel", "providersEnabled"]);
 
 const DEV = process.env.LOCALCLAW_DEV === "1";
@@ -39,7 +46,7 @@ function createWindow() {
     height: 820,
     minWidth: 900,
     minHeight: 600,
-    backgroundColor: "#0c0a14",
+    backgroundColor: "#080808",
     title: "Firecave",
     // macOS takes the app icon from the bundle; Windows and Linux use the file.
     ...(process.platform === "darwin" ? {} : { icon: path.join(__dirname, "..", "build", process.platform === "win32" ? "icon.ico" : "icon.png") }),
@@ -47,7 +54,7 @@ function createWindow() {
     // Frameless with native window controls: traffic lights on macOS, min/max/close overlay on Windows.
     ...(process.platform === "darwin"
       ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 14, y: 14 } }
-      : { titleBarStyle: "hidden" as const, titleBarOverlay: { color: "#0c0a14", symbolColor: "#b2a9cc", height: 40 } }),
+      : { titleBarStyle: "hidden" as const, titleBarOverlay: { color: "#080808", symbolColor: "#aeaeae", height: 40 } }),
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
@@ -97,15 +104,94 @@ function validRunOptions(o: RunOptions): string | null {
 }
 
 const remote = new RemoteServer();
+/** Tell the desktop window that remote/tunnel status changed; it then calls remoteGet. */
+const notifyRemote = () => win?.webContents.send("remote:changed");
+let tunnel: TunnelManager | null = null;
+const getTunnel = () => (tunnel ??= new TunnelManager(path.join(app.getPath("userData"), "bin"), notifyRemote));
+
+const EMAIL_RE = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+const HOST_RE = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$/;
+
+function cleanFirebase(v: unknown): RemoteConfig["firebase"] | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const { projectId, authDomain } = v as Record<string, unknown>;
+  if (typeof projectId !== "string" || !/^[a-z0-9-]{4,40}$/.test(projectId)) return undefined;
+  if (typeof authDomain !== "string" || !HOST_RE.test(authDomain.toLowerCase())) return undefined;
+  return { projectId, authDomain: authDomain.toLowerCase() };
+}
+
+function parseJson(raw: string | undefined): unknown {
+  try {
+    return raw ? JSON.parse(raw) : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 function remoteConfig(): RemoteConfig {
   const s = getSettings();
   const port = Number(s.remotePort);
+  const access = s.remoteAccess === "local" || s.remoteAccess === "internet" ? s.remoteAccess : "lan";
+  const emails = parseJson(s.remoteAllowedEmails);
+  const allowedEmails = Array.isArray(emails)
+    ? emails.filter((e): e is string => typeof e === "string" && EMAIL_RE.test(e)).slice(0, MAX_ALLOWED_EMAILS)
+    : [];
   return {
     enabled: s.remoteEnabled === "1",
-    access: s.remoteAccess === "local" ? "local" : "lan",
+    access,
     port: Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : REMOTE_DEFAULT.port,
+    // Internet access always needs Google sign-in for new devices.
+    requireGoogle: access === "internet" || s.remoteRequireGoogle === "1",
+    allowedEmails,
+    firebase: cleanFirebase(parseJson(s.remoteFirebase)),
+    publicHost: HOST_RE.test(s.remotePublicHost ?? "") ? s.remotePublicHost : "",
   };
+}
+
+/** Accepts "host", "https://host" or "https://host/"; returns a lower-cased hostname or "" (cleared). Throws when invalid. */
+function cleanPublicHost(v: unknown): string {
+  if (v == null || v === "") return "";
+  if (typeof v !== "string") throw new Error("Invalid public hostname");
+  const h = v.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, "");
+  if (!h) return "";
+  if (!HOST_RE.test(h)) throw new Error("Public hostname: enter something like firecave.example.com");
+  return h;
+}
+
+/** Why Google sign-in cannot be enforced with this config, or null when it can (or is not required). */
+function googlePolicyProblem(cfg: RemoteConfig): string | null {
+  if (!cfg.requireGoogle) return null;
+  if (!cfg.firebase) return "Google sign-in needs this build's Firebase configuration, which is missing";
+  if (!cfg.allowedEmails.length) return "Add at least one Google account that may connect";
+  return null;
+}
+
+function tunnelToken(): string | null {
+  const enc = getSettings()[TUNNEL_TOKEN_KEY];
+  if (!enc) return null;
+  try {
+    return safeStorage.decryptString(Buffer.from(enc, "base64"));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Accept a Cloudflare tunnel token as copied from the dashboard: the bare token, or the whole
+ * "cloudflared service install <token>" / "cloudflared tunnel run --token <token>" command.
+ */
+function cleanTunnelToken(raw: unknown): string {
+  const invalid = new Error("That doesn't look like a Cloudflare tunnel token");
+  if (typeof raw !== "string" || raw.length > 8192) throw invalid;
+  const t = raw.trim().split(/\s+/).pop() ?? "";
+  if (!/^[A-Za-z0-9+/_=-]{40,4096}$/.test(t)) throw invalid;
+  try {
+    const j = JSON.parse(Buffer.from(t, "base64").toString("utf8")) as Record<string, unknown>;
+    if (typeof j.a !== "string" || typeof j.t !== "string" || typeof j.s !== "string") throw invalid;
+  } catch {
+    throw invalid;
+  }
+  return t;
 }
 
 function remoteToken(): string {
@@ -119,7 +205,26 @@ function remoteToken(): string {
 
 function remoteInfo(): RemoteInfo {
   const cfg = remoteConfig();
-  return { ...cfg, token: remoteToken(), running: remote.running, urls: remote.urls(cfg), clients: remote.clients, error: remote.lastError };
+  const hasTunnelToken = !!getSettings()[TUNNEL_TOKEN_KEY];
+  const t = tunnel?.status;
+  let tunnelStatus: TunnelStatus = t && t.state !== "off" ? t : { state: "off", mode: hasTunnelToken ? "named" : "quick", version: t?.version };
+  // A named tunnel's hostname is only logged by cloudflared for dashboard-managed config; fall back to the one the user entered.
+  if (tunnelStatus.mode === "named" && tunnelStatus.state === "running" && !tunnelStatus.url && cfg.publicHost) {
+    tunnelStatus = { ...tunnelStatus, url: `https://${cfg.publicHost}` };
+  }
+  const local = remote.urls(cfg);
+  return {
+    ...cfg,
+    token: remoteToken(),
+    running: remote.running,
+    // For "internet" the public tunnel address comes first.
+    urls: cfg.access === "internet" && tunnelStatus.url ? [tunnelStatus.url, ...local] : local,
+    clients: remote.clients,
+    error: remote.lastError,
+    tunnel: tunnelStatus,
+    hasTunnelToken,
+    sessions: remote.sessionCount,
+  };
 }
 
 function pluginsState(): PluginsState {
@@ -174,6 +279,7 @@ function pluginRunConfig(): { mcpConfig?: string; pluginDirs: string[]; isolate:
     else if (p.kind === "http") servers[key] = { type: "http", url: p.url };
     else if (p.kind === "folder" && p.path) pluginDirs.push(p.path);
   }
+  addIntegrationMcpServers(servers); // Firecave integrations (keys "fc-<id>"), secrets only in headers/env
   return { mcpConfig: Object.keys(servers).length ? JSON.stringify({ mcpServers: servers }) : undefined, pluginDirs, isolate };
 }
 
@@ -216,9 +322,9 @@ const handlers: Record<string, (...args: any[]) => unknown> = {
   "claude:busy": () => busyIds(),
   "settings:get": () => {
     // Remote-control secrets never leave through the generic settings channel.
-    const { remoteToken: _t, remoteEnabled: _e, remoteAccess: _a, remotePort: _p, apiProviders: _ap, ...rest } = getSettings();
-    // Never hand encrypted API keys to a window either.
-    return Object.fromEntries(Object.entries(rest).filter(([k]) => !k.startsWith("apiKey:")));
+    const { apiProviders: _ap, integrations: _int, ...rest } = getSettings();
+    // Never hand encrypted API keys (incl. the tunnel token) or any remote* setting to a window either.
+    return Object.fromEntries(Object.entries(rest).filter(([k]) => !k.startsWith("apiKey:") && !k.startsWith("remote")));
   },
   "settings:set": (k: string, v: string) => {
     if (!SETTING_KEYS.has(k) || typeof v !== "string") return;
@@ -254,24 +360,60 @@ const remoteHandlers: Record<string, (...args: any[]) => unknown> = {
   "dialog:folder": () => null,
 };
 
-async function applyRemote(): Promise<void> {
+/** access:port the running server was started with. Changing these restarts it; Google policy changes apply live. */
+let remoteStartedWith = "";
+let applying: Promise<void> = Promise.resolve();
+
+/** Bring server and tunnel in line with the stored settings. Calls are serialized. */
+function applyRemote(): Promise<void> {
+  applying = applying.then(applyRemoteNow, applyRemoteNow);
+  return applying;
+}
+
+async function applyRemoteNow(): Promise<void> {
   const cfg = remoteConfig();
-  if (!cfg.enabled) {
+  const stopAll = async () => {
+    await tunnel?.stop();
     await remote.stop();
+    remoteStartedWith = "";
+  };
+  if (!cfg.enabled) {
+    await stopAll();
     remote.lastError = undefined;
     return;
   }
-  try {
-    await remote.start({
-      config: cfg,
-      token: remoteToken(),
-      handlers: remoteHandlers,
-      staticDir: path.join(__dirname, "..", "out"),
-      devProxyPort: DEV ? 3210 : undefined,
-    });
-  } catch {
-    /* error text is kept in remote.lastError and shown in Settings */
+  const problem = googlePolicyProblem(cfg);
+  if (problem) {
+    // Fail closed: never serve with a Google requirement that cannot be checked.
+    await stopAll();
+    remote.lastError = problem;
+    return;
   }
+  const google = { required: cfg.requireGoogle, projectId: cfg.firebase?.projectId, allowedEmails: cfg.allowedEmails };
+  // Leaving "internet": take the public tunnel down first.
+  if (cfg.access !== "internet") await tunnel?.stop();
+  const key = `${cfg.access}:${cfg.port}`;
+  if (remote.running && remoteStartedWith === key) {
+    remote.setGoogle(google);
+  } else {
+    try {
+      await tunnel?.stop(); // never leave a tunnel pointing at a port that is being rebound
+      remoteStartedWith = "";
+      await remote.start({
+        config: cfg,
+        token: remoteToken(),
+        handlers: remoteHandlers,
+        staticDir: path.join(__dirname, "..", "out"),
+        devProxyPort: DEV ? 3210 : undefined,
+        google,
+      });
+      remoteStartedWith = key;
+    } catch {
+      /* error text is kept in remote.lastError and shown in Settings */
+      return;
+    }
+  }
+  if (cfg.access === "internet") await getTunnel().start({ port: cfg.port, token: tunnelToken() });
 }
 
 app.whenReady().then(async () => {
@@ -292,17 +434,23 @@ app.whenReady().then(async () => {
 
   ipcMain.handle("window:theme", (_e, dark: boolean) => {
     if (!win || process.platform !== "win32") return;
-    win.setBackgroundColor(dark ? "#0c0a14" : "#f6f3fd");
+    win.setBackgroundColor(dark ? "#080808" : "#fafafa");
     // Opaque colour on purpose: a fully transparent overlay colour makes Electron close the window.
-    win.setTitleBarOverlay({ color: dark ? "#0c0a14" : "#f6f3fd", symbolColor: dark ? "#b2a9cc" : "#5d5577", height: 40 });
+    win.setTitleBarOverlay({ color: dark ? "#080808" : "#fafafa", symbolColor: dark ? "#aeaeae" : "#5c5c5c", height: 40 });
   });
 
   // Remote-control management is desktop-only (IPC), never reachable over HTTP.
   // Plugin management is desktop-only too: adding one means running a program on this PC.
   // Custom API providers: desktop only. Keys go in, never out.
+  ipcMain.handle("agents:status", (_e, refresh?: boolean) => agentsStatus(refresh === true));
   ipcMain.handle("apiProviders:list", () => listApiProviders());
   ipcMain.handle("apiProviders:save", (_e, p) => saveApiProvider(p));
   ipcMain.handle("apiProviders:delete", (_e, id: string) => deleteApiProvider(String(id)));
+  // Integrations: desktop only. Secrets go in, never out (not even to remote devices).
+  ipcMain.handle("integrations:list", () => listIntegrations());
+  ipcMain.handle("integrations:connect", (_e, id: unknown, values: unknown) => connectIntegration(id, values));
+  ipcMain.handle("integrations:disconnect", (_e, id: unknown) => disconnectIntegration(id));
+  ipcMain.handle("integrations:setEnabled", (_e, id: unknown, enabled: unknown) => setIntegrationEnabled(id, enabled));
   ipcMain.handle("plugins:list", () => pluginsState());
   ipcMain.handle("plugins:save", (_e, p: Plugin) => {
     savePlugin(cleanPlugin(p));
@@ -316,13 +464,47 @@ app.whenReady().then(async () => {
     setSetting("pluginsIsolate", v ? "1" : "0");
     return pluginsState();
   });
+  // Cloud sync sign-in: desktop only. Opens the system browser; returns a short-lived token the window hands to Firebase.
+  ipcMain.handle("auth:google", (_e, cfg) => signInWithGoogle(cfg));
+  ipcMain.handle("auth:githubStart", (_e, cfg) => githubStart(cfg));
+  ipcMain.handle("auth:githubWait", (_e, cfg) => githubWait(cfg));
+  ipcMain.handle("auth:cancel", () => cancelSignIn());
   ipcMain.handle("remote:get", () => remoteInfo());
   ipcMain.handle("remote:set", async (_e, cfg: RemoteConfig) => {
-    const port = Number(cfg?.port);
+    if (!cfg || typeof cfg !== "object") throw new Error("Invalid remote settings");
+    const port = Number(cfg.port);
     if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error("Port must be between 1024 and 65535");
-    setSetting("remoteEnabled", cfg.enabled ? "1" : "0");
-    setSetting("remoteAccess", cfg.access === "local" ? "local" : "lan");
+    if (cfg.access !== "local" && cfg.access !== "lan" && cfg.access !== "internet") throw new Error("Invalid access mode");
+    const list: unknown = cfg.allowedEmails ?? [];
+    if (!Array.isArray(list)) throw new Error("Allowed accounts must be a list");
+    if (list.some((e) => typeof e !== "string")) throw new Error("Allowed accounts must be email addresses");
+    const emails = [...new Set((list as string[]).map((e) => e.trim().toLowerCase()))].filter(Boolean);
+    if (emails.length > MAX_ALLOWED_EMAILS) throw new Error(`At most ${MAX_ALLOWED_EMAILS} Google accounts`);
+    const bad = emails.find((e) => e.length > 254 || !EMAIL_RE.test(e));
+    if (bad !== undefined) throw new Error(`Not a valid email address: ${bad.slice(0, 80)}`);
+    // Omitted firebase keeps the stored one.
+    let firebase = remoteConfig().firebase;
+    if (cfg.firebase != null) {
+      firebase = cleanFirebase(cfg.firebase);
+      if (!firebase) throw new Error("Invalid Firebase configuration");
+    }
+    // Omitted publicHost keeps the stored one.
+    const publicHost = cfg.publicHost === undefined ? (remoteConfig().publicHost ?? "") : cleanPublicHost(cfg.publicHost);
+    const enabled = cfg.enabled === true;
+    const requireGoogle = cfg.access === "internet" || cfg.requireGoogle === true;
+    if (enabled && cfg.access === "internet") {
+      if (!firebase) throw new Error("Internet access needs Google sign-in, but this build has no Firebase configuration");
+      if (!emails.length) throw new Error("Internet access needs at least one allowed Google account");
+    }
+    const problem = enabled ? googlePolicyProblem({ enabled, access: cfg.access, port, requireGoogle, allowedEmails: emails, firebase }) : null;
+    if (problem) throw new Error(problem);
+    setSetting("remoteEnabled", enabled ? "1" : "0");
+    setSetting("remoteAccess", cfg.access);
     setSetting("remotePort", String(port));
+    setSetting("remoteRequireGoogle", requireGoogle ? "1" : "0");
+    setSetting("remoteAllowedEmails", JSON.stringify(emails));
+    if (firebase) setSetting("remoteFirebase", JSON.stringify(firebase));
+    setSetting("remotePublicHost", publicHost);
     await applyRemote();
     return remoteInfo();
   });
@@ -330,6 +512,18 @@ app.whenReady().then(async () => {
     const t = newToken();
     setSetting("remoteToken", t);
     remote.setToken(t);
+    remote.revokeSessions();
+    return remoteInfo();
+  });
+  ipcMain.handle("remote:setTunnelToken", async (_e, token: unknown) => {
+    if (token === null || token === "") {
+      setSetting(TUNNEL_TOKEN_KEY, "");
+    } else {
+      const t = cleanTunnelToken(token);
+      if (!safeStorage.isEncryptionAvailable()) throw new Error("Secure storage is not available on this computer");
+      setSetting(TUNNEL_TOKEN_KEY, safeStorage.encryptString(t).toString("base64"));
+    }
+    await applyRemote(); // with access "internet" this restarts the tunnel in named/quick mode
     return remoteInfo();
   });
 
@@ -340,6 +534,7 @@ app.whenReady().then(async () => {
 
 app.on("before-quit", () => {
   cancelAll();
+  tunnel?.killNow();
   void remote.stop();
 });
 app.on("window-all-closed", () => app.quit());

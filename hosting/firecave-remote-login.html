@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Firecave sign-in</title>
+<style>
+  :root { color-scheme: light dark; --bg: #fafaf9; --fg: #1c1917; --muted: #78716c; --card: #fff; --border: #e7e5e4; --accent: #ea580c; --accent-fg: #fff; --warn-bg: #fef3c7; --warn-fg: #92400e; --err: #b91c1c; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0c0a09; --fg: #f5f5f4; --muted: #a8a29e; --card: #1c1917; --border: #292524; --accent: #f97316; --accent-fg: #0c0a09; --warn-bg: #422006; --warn-fg: #fcd34d; --err: #f87171; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 16px; background: var(--bg); color: var(--fg);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { width: 100%; max-width: 400px; background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 24px; }
+  h1 { font-size: 18px; margin: 0 0 8px; }
+  p { margin: 0 0 12px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .origin { font-family: ui-monospace, "IBM Plex Mono", Consolas, monospace; font-size: 13px; word-break: break-all; }
+  .warn { background: var(--warn-bg); color: var(--warn-fg); border-radius: 8px; padding: 8px 10px; font-size: 13px; }
+  .err { color: var(--err); }
+  .row { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+  button { font: inherit; border-radius: 8px; padding: 8px 14px; cursor: pointer; border: 1px solid var(--border); background: transparent; color: var(--fg); }
+  button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 600; }
+  button:disabled { opacity: .5; cursor: default; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Firecave</h1>
+  <p id="intro" hidden>Sign in with Google so <span class="origin" id="origin"></span> can connect to your Firecave.</p>
+  <p id="warn" class="warn" hidden>This is not a Cloudflare quick-tunnel or local-network address. Continue only if it is your own Firecave.</p>
+  <p id="status" aria-live="polite">Loading…</p>
+  <p class="muted" id="note" hidden>Only your Google ID token is sent to that page, once. You are signed out of this page right after.</p>
+  <div class="row">
+    <button class="primary" id="go" hidden>Continue with Google</button>
+    <button id="close">Close</button>
+  </div>
+</main>
+<script type="module">
+  // Pinned to the firebase version in package.json.
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
+  import {
+    initializeAuth, browserSessionPersistence, browserPopupRedirectResolver, GoogleAuthProvider,
+    signInWithPopup, signInWithRedirect, getRedirectResult, signOut,
+  } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
+
+  const $ = (id) => document.getElementById(id);
+  const status = (text, isErr) => { $("status").textContent = text; $("status").className = isErr ? "err" : ""; };
+  $("close").onclick = () => window.close();
+
+  // --- Validate the query: exact http(s) origin of the opener and a nonce to echo back.
+  const q = new URLSearchParams(location.search);
+  const rawOrigin = q.get("origin") || "";
+  const nonce = q.get("nonce") || "";
+  let origin = null;
+  try {
+    const u = new URL(rawOrigin);
+    if ((u.protocol === "https:" || u.protocol === "http:") && u.origin === rawOrigin && !u.username && !u.password) origin = u.origin;
+  } catch {}
+
+  function looksFamiliar(o) {
+    const h = new URL(o).hostname.replace(/^\[|\]$/g, "");
+    return /\.trycloudflare\.com$/i.test(h) || /\.local$/i.test(h) || h === "localhost" ||
+      /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(h) || /^(::1|f[cd][0-9a-f]{2}:|fe80:)/i.test(h);
+  }
+
+  async function main() {
+    if (!origin) return status("This link is invalid: it has no valid origin. Start the sign-in again from Firecave.", true);
+    if (!/^[A-Za-z0-9_-]{8,128}$/.test(nonce)) return status("This link is invalid: it has no valid nonce. Start the sign-in again from Firecave.", true);
+    $("origin").textContent = origin;
+    $("intro").hidden = false;
+    $("warn").hidden = looksFamiliar(origin);
+
+    let auth;
+    try {
+      const cfg = await (await fetch("/__/firebase/init.json", { cache: "no-store" })).json();
+      const app = initializeApp(cfg);
+      // Tab-scoped persistence (needed for the redirect fallback); we sign out as soon as the token is sent.
+      auth = initializeAuth(app, { persistence: browserSessionPersistence, popupRedirectResolver: browserPopupRedirectResolver });
+    } catch {
+      return status("Could not load the Firebase configuration for this site.", true);
+    }
+
+    async function send(user) {
+      if (!window.opener || window.opener.closed) {
+        await signOut(auth).catch(() => {});
+        return status("Firecave's window is gone, so the sign-in could not be handed over. Close this window and try again.", true);
+      }
+      const idToken = await user.getIdToken(true);
+      window.opener.postMessage({ type: "firecave-google", idToken, nonce }, origin); // exact origin, never "*"
+      await signOut(auth).catch(() => {});
+      status(`Signed in as ${user.email}. Returning to Firecave…`);
+      $("go").hidden = true;
+      $("note").hidden = true;
+      setTimeout(() => window.close(), 800);
+    }
+
+    // Coming back from the redirect fallback?
+    try {
+      const r = await getRedirectResult(auth);
+      if (r?.user) return await send(r.user);
+    } catch (e) {
+      status(message(e), true);
+    }
+
+    if (!window.opener) return status("Open this page from Firecave on your device (it is opened for you when you choose Sign in with Google).", true);
+
+    $("go").hidden = false;
+    $("note").hidden = false;
+    if ($("status").className !== "err") status("");
+    $("go").onclick = async () => {
+      $("go").disabled = true;
+      status("Waiting for Google…");
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: "select_account" });
+      try {
+        const r = await signInWithPopup(auth, provider);
+        await send(r.user);
+      } catch (e) {
+        if (e?.code === "auth/popup-blocked" || e?.code === "auth/operation-not-supported-in-this-environment") {
+          status("Opening Google sign-in…");
+          return signInWithRedirect(auth, provider).catch((err) => { status(message(err), true); $("go").disabled = false; });
+        }
+        status(message(e), true);
+        $("go").disabled = false;
+      }
+    };
+  }
+
+  function message(e) {
+    const code = e?.code || "";
+    if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") return "Sign-in was cancelled.";
+    if (code === "auth/operation-not-allowed") return "Google sign-in is not enabled for this Firebase project.";
+    if (code === "auth/unauthorized-domain") return "This domain is not authorized in Firebase Authentication.";
+    return "Sign-in failed" + (code ? ` (${code})` : "") + ". Try again.";
+  }
+
+  main().catch((e) => status(message(e), true));
+</script>
+</body>
+</html>

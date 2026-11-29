@@ -1,4 +1,4 @@
-# Builds Firecave installers for Windows and macOS.
+# Builds Firecave installers for Windows and macOS, plus the Android remote app (APK).
 # Push a tag like v0.1.0 (or run it from the Actions tab) and a GitHub release with the installers is published.
 name: Release
 
@@ -33,6 +33,8 @@ jobs:
         env:
           # Unsigned builds unless you add signing secrets (see README section "Releases").
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          # Public Firebase/OAuth values come from the committed .env.production (loaded by `next build`).
+          NEXT_PUBLIC_GOOGLE_CLIENT_SECRET: ${{ secrets.NEXT_PUBLIC_GOOGLE_CLIENT_SECRET }}
       - uses: actions/upload-artifact@v4
         with:
           name: firecave-${{ matrix.os }}
@@ -51,3 +53,69 @@ jobs:
             release/*.exe
             release/*.dmg
             release/*.zip
+
+  # Android remote app: a Trusted Web Activity that opens the remote page (see README "Android app").
+  # Runs after the desktop builds so only one job creates the GitHub release.
+  android:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.10.2
+      - name: Read version
+        run: echo "APP_VERSION=$(node -p "require('./package.json').version")" >> "$GITHUB_ENV"
+      - name: Prepare signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          KEYSTORE="$RUNNER_TEMP/firecave-release.jks"
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "Using the signing key from repository secrets."
+            echo "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+            {
+              echo "ANDROID_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+              echo "ANDROID_KEY_ALIAS=$KEY_ALIAS"
+              echo "ANDROID_KEY_PASSWORD=${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
+            } >> "$GITHUB_ENV"
+          else
+            echo "::warning::No ANDROID_KEYSTORE_BASE64 secret, so the APK is signed with a throwaway key. Installing a later build will require uninstalling this one first."
+            PASS="$(openssl rand -hex 24)"
+            echo "::add-mask::$PASS"
+            keytool -genkeypair -noprompt -keystore "$KEYSTORE" -storetype PKCS12 \
+              -alias firecave -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$PASS" -keypass "$PASS" -dname "CN=Firecave"
+            {
+              echo "ANDROID_KEYSTORE_PASSWORD=$PASS"
+              echo "ANDROID_KEY_ALIAS=firecave"
+              echo "ANDROID_KEY_PASSWORD=$PASS"
+            } >> "$GITHUB_ENV"
+          fi
+          echo "ANDROID_KEYSTORE_PATH=$KEYSTORE" >> "$GITHUB_ENV"
+      - name: Build APK
+        working-directory: android
+        run: gradle assembleRelease --no-daemon --stacktrace -PappVersion="$APP_VERSION"
+      - name: Collect APK
+        run: |
+          mkdir -p release
+          cp android/app/build/outputs/apk/release/app-release.apk "release/Firecave-$APP_VERSION.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firecave-android
+          path: release/*.apk
+          if-no-files-found: error
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: false
+          files: release/*.apk

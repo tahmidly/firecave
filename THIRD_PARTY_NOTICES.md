@@ -2,8 +2,19 @@
 
 ## opencode
 
-LocalClaw's visual design (colour tokens, layout proportions, icon artwork in `components/Icon.tsx`) is adapted from
-[opencode](https://github.com/anomalyco/opencode).
+Firecave's visual design is adapted from [opencode](https://github.com/anomalyco/opencode), MIT License:
+
+- the default light and dark theme (colour palette, semantic surface/text/border/overlay tokens, elevation shadows,
+  radii, type scale and weights, scrollbar) in `app/globals.css`, from `packages/ui/src/styles` (tokens/colors.css,
+  tokens/theme.css, theme.css, scrollbar.css);
+- the window shell (titlebar and session tabs, sidebar rows and actions, side panel, resize handles, project avatars,
+  menus, tooltips, buttons and form fields) in `app/page.tsx`, `components/TitleBar.tsx`, `components/Sidebar.tsx`,
+  `components/RightPanel.tsx`, `components/ResizeHandle.tsx`, `components/ProjectPicker.tsx`, `components/shell/*` and
+  `components/ui/*`, from `packages/app/src/shell` and `packages/ui/src` (actions, navigation/menu, overlays,
+  data-display/project-avatar, forms);
+- the icon artwork in `components/Icon.tsx`.
+
+Colour values and style rules are taken from opencode; the components are re-implemented in React and Tailwind CSS.
 
 MIT License
 

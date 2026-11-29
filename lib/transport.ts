@@ -2,54 +2,138 @@
 
 import type { LocalClawApi, RunMessage, SyncMessage } from "@/shared/types";
 import { uid } from "@/lib/utils";
+import { emitLocalChange } from "@/lib/cloud-events";
 
 const TOKEN_KEY = "localclaw.remote.token";
+const SESSION_KEY = "localclaw.remote.session";
 
 /** True when this page was served by the desktop app's remote server (no Electron preload). */
 export function isRemote(): boolean {
   return typeof window !== "undefined" && !window.localclaw && document.cookie.split("; ").includes("lc_remote=1");
 }
 
-export function getToken(): string {
+function readKey(key: string): string {
   try {
-    return localStorage.getItem(TOKEN_KEY) ?? "";
+    return localStorage.getItem(key) ?? "";
   } catch {
     return "";
   }
 }
 
-export function setToken(t: string): void {
+function writeKey(key: string, v: string): void {
   try {
-    if (t) localStorage.setItem(TOKEN_KEY, t);
-    else localStorage.removeItem(TOKEN_KEY);
+    if (v) localStorage.setItem(key, v);
+    else localStorage.removeItem(key);
   } catch {
     /* storage unavailable */
   }
 }
 
-/** Check a token against the server. Returns an error message, or null when it works. */
-export async function verifyToken(token: string): Promise<string | null> {
+export const getToken = (): string => readKey(TOKEN_KEY);
+export const setToken = (t: string): void => writeKey(TOKEN_KEY, t);
+
+/** Google-verified session issued by POST /api/auth/google (only when the desktop requires Google sign-in). */
+export const getSession = (): string => readKey(SESSION_KEY);
+export const setSession = (s: string): void => writeKey(SESSION_KEY, s);
+
+/**
+ * Auth headers for every /api call: the bearer token (LAN only; internet access has none), plus the Google
+ * session once there is one.
+ */
+function authHeaders(token = getToken()): Record<string, string> {
+  const h: Record<string, string> = {};
+  if (token) h.Authorization = `Bearer ${token}`;
+  const s = getSession();
+  if (s) h["X-Firecave-Session"] = s;
+  return h;
+}
+
+export type PingResult =
+  | {
+      ok: true;
+      /** false when the desktop is reachable over the internet: Google sign-in only, no access token */
+      tokenRequired: boolean;
+      /** the desktop requires Google sign-in */
+      google: boolean;
+      /** this device can use the app (token accepted where required, and Google verified where required) */
+      verified: boolean;
+    }
+  | { ok: false; error: string; /** the token itself was rejected */ badToken?: boolean };
+
+/** Check a token (may be empty) and any stored Google session against the server. */
+export async function pingServer(token: string): Promise<PingResult> {
   try {
-    const r = await fetch("/api/ping", { headers: { Authorization: `Bearer ${token}` } });
-    if (r.ok) return null;
-    if (r.status === 429) return "Too many attempts. Wait a few minutes and try again.";
-    return "That access token is not valid.";
+    const r = await fetch("/api/ping", { headers: authHeaders(token) });
+    if (r.status === 429) return { ok: false, error: "Too many attempts. Wait a few minutes and try again." };
+    if (r.status === 401) return { ok: false, error: "That access token is not valid.", badToken: true };
+    if (!r.ok) return { ok: false, error: `The desktop app answered with an error (${r.status}).` };
+    const j = (await r.json().catch(() => ({}))) as { google?: boolean; verified?: boolean; tokenRequired?: boolean };
+    const tokenRequired = j.tokenRequired !== false;
+    // Without a token where one is required, the server tells us nothing else yet.
+    if (tokenRequired && !token) return { ok: true, tokenRequired, google: false, verified: false };
+    const google = !!j.google || !tokenRequired;
+    const verified = !google || !!j.verified;
+    if (google && !verified) setSession("");
+    return { ok: true, tokenRequired, google, verified };
   } catch {
-    return "Cannot reach the desktop app.";
+    return { ok: false, error: "Cannot reach the desktop app." };
   }
+}
+
+/**
+ * Check a token against the server. Returns an error message, or null when the device can use the app right away.
+ * A device that still has to sign in with Google gets "google_required" (RemoteLogin picks up from there).
+ */
+export async function verifyToken(token: string): Promise<string | null> {
+  const p = await pingServer(token);
+  if (!p.ok) return p.error;
+  return p.verified ? null : "google_required";
+}
+
+export type GoogleAuthResult = { ok: true; email: string } | { ok: false; error: "not_allowed" | "bad_token" | "failed"; message: string };
+
+/** Trade a Firebase Google ID token for a remote session. Stores the session on success. */
+export async function signInWithGoogleToken(token: string, idToken: string): Promise<GoogleAuthResult> {
+  try {
+    const r = await fetch("/api/auth/google", {
+      method: "POST",
+      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), "Content-Type": "application/json" },
+      body: JSON.stringify({ idToken }),
+    });
+    const j = (await r.json().catch(() => ({}))) as { session?: string; email?: string; error?: string; message?: string };
+    if (r.ok && j.session) {
+      setSession(j.session);
+      return { ok: true, email: j.email ?? "" };
+    }
+    if (r.status === 401) return { ok: false, error: "bad_token", message: "That access token is no longer valid." };
+    if (r.status === 403 && j.error === "not_allowed") return { ok: false, error: "not_allowed", message: j.message ?? "" };
+    if (r.status === 429) return { ok: false, error: "failed", message: "Too many attempts. Wait a few minutes and try again." };
+    return { ok: false, error: "failed", message: j.message ?? j.error ?? `Google sign-in failed (${r.status}).` };
+  } catch {
+    return { ok: false, error: "failed", message: "Cannot reach the desktop app." };
+  }
+}
+
+/** The server dropped this device's Google session (expired, revoked, or newly required): back to the login screen. */
+function googleRequired(): never {
+  setSession("");
+  location.reload();
+  throw new Error("Google sign-in required");
 }
 
 async function rpc<T>(channel: string, args: unknown[]): Promise<T> {
   const r = await fetch(`/api/rpc/${channel}`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${getToken()}`, "Content-Type": "application/json" },
+    headers: { ...authHeaders(), "Content-Type": "application/json" },
     body: JSON.stringify(args),
   });
   if (r.status === 401) {
     setToken("");
+    setSession("");
     location.reload();
   }
   const j = (await r.json()) as { ok: boolean; result?: T; error?: string };
+  if (r.status === 403 && j.error === "google_required") googleRequired();
   if (!j.ok) throw new Error(j.error ?? "Request failed");
   return j.result as T;
 }
@@ -80,7 +164,11 @@ function makeRemoteApi(): LocalClawApi {
       };
       try {
         arm();
-        const r = await fetch("/api/events", { headers: { Authorization: `Bearer ${getToken()}` }, signal: ctl.signal });
+        const r = await fetch("/api/events", { headers: authHeaders(), signal: ctl.signal });
+        if (r.status === 403) {
+          const j = (await r.json().catch(() => ({}))) as { error?: string };
+          if (j.error === "google_required") googleRequired();
+        }
         if (!r.ok || !r.body) throw new Error(String(r.status));
         delay = 500;
         if (!first) emitSync({ kind: "resync" });
@@ -159,11 +247,36 @@ function makeRemoteApi(): LocalClawApi {
 }
 
 let remoteApi: LocalClawApi | undefined;
+let desktopApi: { raw: LocalClawApi; api: LocalClawApi } | undefined;
+
+/** Run the original call, then tell the cloud-sync engine that synced data changed on this device. */
+function notifying<A extends unknown[], R>(fn: ((...a: A) => Promise<R>) | undefined): ((...a: A) => Promise<R>) | undefined {
+  if (!fn) return undefined;
+  return async (...a: A) => {
+    const r = await fn(...a);
+    emitLocalChange();
+    return r;
+  };
+}
+
+/** The Electron bridge, with change notifications on the calls that edit synced data. contextBridge objects are plain and spreadable. */
+function wrapDesktop(raw: LocalClawApi): LocalClawApi {
+  return {
+    ...raw,
+    settingsSet: notifying(raw.settingsSet)!,
+    pluginsSave: notifying(raw.pluginsSave),
+    pluginsDelete: notifying(raw.pluginsDelete),
+    pluginsIsolate: notifying(raw.pluginsIsolate),
+  };
+}
 
 /** The API for this page: Electron IPC on the desktop, HTTP when opened from another device. */
 export function getApi(): LocalClawApi | undefined {
   if (typeof window === "undefined") return undefined;
-  if (window.localclaw) return window.localclaw;
+  if (window.localclaw) {
+    if (desktopApi?.raw !== window.localclaw) desktopApi = { raw: window.localclaw, api: wrapDesktop(window.localclaw) };
+    return desktopApi.api;
+  }
   if (isRemote()) return (remoteApi ??= makeRemoteApi());
   return undefined;
 }

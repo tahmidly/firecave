@@ -2,10 +2,16 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { getApi } from "@/lib/transport";
+import { emitLocalChange, onCloudApplied } from "@/lib/cloud-events";
 
 export type Theme = "dark" | "light";
 export type Accent = "fire" | "purple";
 const KEY = "localclaw.theme";
+
+function applyClass(t: Theme) {
+  document.documentElement.classList.toggle("dark", t === "dark");
+  void getApi()?.setWindowTheme?.(t === "dark");
+}
 
 export function useTheme() {
   const [theme, setTheme] = useState<Theme>("dark");
@@ -18,15 +24,32 @@ export function useTheme() {
     void getApi()?.setWindowTheme?.(dark);
   }, []);
 
+  // Cloud sync wrote a theme picked on another computer: show it, without announcing it as a local change.
+  useEffect(
+    () =>
+      onCloudApplied(() => {
+        let t: string | null = null;
+        try {
+          t = localStorage.getItem(KEY);
+        } catch {
+          return;
+        }
+        if (t !== "dark" && t !== "light") return;
+        if (document.documentElement.classList.contains("dark") !== (t === "dark")) applyClass(t);
+        setTheme(t);
+      }),
+    [],
+  );
+
   const apply = useCallback((t: Theme) => {
-    document.documentElement.classList.toggle("dark", t === "dark");
+    applyClass(t);
     try {
       localStorage.setItem(KEY, t);
     } catch {
       /* storage unavailable */
     }
     setTheme(t);
-    void getApi()?.setWindowTheme?.(t === "dark");
+    emitLocalChange();
   }, []);
 
   const setAccent = useCallback((a: Accent) => {

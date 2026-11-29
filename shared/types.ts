@@ -41,6 +41,53 @@ export interface ProviderStatus {
   models?: string[];
 }
 
+/** An AI coding agent CLI Firecave knows about. Detection only checks PATH/known locations and `--version`. */
+export interface AgentInfo {
+  id: string;
+  name: string;
+  installed: boolean;
+  version?: string;
+  path?: string;
+  /** Shown in the "Recommended" group when not installed */
+  recommended?: boolean;
+  /** Capabilities shown as small icons on the row */
+  chat: boolean;
+  terminal: boolean;
+  /** Firecave can run this agent today (claude, gemini) */
+  usable: boolean;
+  homepage?: string;
+  /** Install command shown to the user, e.g. "npm i -g @openai/codex" */
+  install?: string;
+}
+
+/** A third-party service connected to the user's Firecave account (never to Claude's own connectors). */
+export interface IntegrationField {
+  key: string;
+  label: string;
+  placeholder?: string;
+  /** Secret values are encrypted on this computer and never sent back to a window or to the cloud */
+  secret?: boolean;
+  optional?: boolean;
+}
+
+export interface IntegrationInfo {
+  id: string;
+  name: string;
+  /** e.g. "Work on GitHub issues and PRs" */
+  description: string;
+  connected: boolean;
+  /** Account label from the service once verified, e.g. "@octocat" */
+  account?: string;
+  /** Gives Claude this service's tools in Code mode when enabled */
+  enabled: boolean;
+  /** Whether Firecave can hand this service to Claude as tools (an MCP server exists) */
+  tools: boolean;
+  fields: IntegrationField[];
+  /** Where the user creates a token */
+  tokenUrl?: string;
+  docsUrl?: string;
+}
+
 export interface RunOptions {
   /** Which installed CLI runs this turn (default: Claude Code) */
   provider?: ProviderId;
@@ -160,11 +207,33 @@ export interface PluginsState {
   isolate: boolean;
 }
 
+/** "local" = this computer only, "lan" = devices on your network, "internet" = anywhere, through a Cloudflare tunnel */
+export type RemoteAccess = "local" | "lan" | "internet";
+
 export interface RemoteConfig {
   enabled: boolean;
-  /** "local" = this computer only, "lan" = reachable from other devices on your network */
-  access: "local" | "lan";
+  access: RemoteAccess;
   port: number;
+  /** New devices must also sign in with an allowed Google account. Always enforced for "internet". */
+  requireGoogle: boolean;
+  /** Lower-cased Google account emails allowed to connect */
+  allowedEmails: string[];
+  /** Firebase project that verifies Google sign-ins (from this build's NEXT_PUBLIC_FIREBASE_* config) */
+  firebase?: { projectId: string; authDomain: string };
+  /** Public hostname of a named Cloudflare tunnel (e.g. "firecave.example.com"), shown as the address. Empty = unknown. */
+  publicHost?: string;
+}
+
+export interface TunnelStatus {
+  state: "off" | "downloading" | "starting" | "running" | "error";
+  /** quick = random https://….trycloudflare.com address, no account; named = the user's own Cloudflare tunnel token */
+  mode: "quick" | "named";
+  /** Public https address once running (quick mode; for named mode the hostname set up in Cloudflare, if known) */
+  url?: string;
+  /** 0–1 while downloading cloudflared */
+  progress?: number;
+  error?: string;
+  version?: string;
 }
 
 export interface RemoteInfo extends RemoteConfig {
@@ -173,6 +242,11 @@ export interface RemoteInfo extends RemoteConfig {
   urls: string[];
   clients: number;
   error?: string;
+  tunnel: TunnelStatus;
+  /** A named-tunnel token is stored (encrypted); the token itself never leaves the main process */
+  hasTunnelToken: boolean;
+  /** Devices currently holding a Google-verified session */
+  sessions: number;
 }
 
 /** Live updates pushed to every connected window and remote device. */
@@ -204,9 +278,26 @@ export interface LocalClawApi {
   pluginsIsolate?(v: boolean): Promise<PluginsState>;
   /** Desktop only: recolour the native window-control area to match the theme */
   setWindowTheme?(dark: boolean): Promise<void>;
+  /** Desktop only: cloud-sync sign-in in the system browser. Tokens are handed to Firebase, never stored by Firecave. */
+  authGoogle?(cfg: { clientId: string; clientSecret: string }): Promise<{ idToken: string }>;
+  authGithubStart?(cfg: { clientId: string }): Promise<{ userCode: string; verificationUri: string; deviceCode: string; interval: number; expiresIn: number }>;
+  authGithubWait?(cfg: { clientId: string; deviceCode: string; interval: number }): Promise<{ accessToken: string }>;
+  authCancel?(): Promise<void>;
+  /** Desktop only: detect installed agent CLIs. refresh=true bypasses the cache. */
+  agentsStatus?(refresh?: boolean): Promise<AgentInfo[]>;
+  /** Desktop only: Firecave integrations (GitHub, GitLab, Jira, …). Secrets go in, never out. */
+  integrationsList?(): Promise<IntegrationInfo[]>;
+  integrationsConnect?(id: string, values: Record<string, string>): Promise<IntegrationInfo[]>;
+  integrationsDisconnect?(id: string): Promise<IntegrationInfo[]>;
+  integrationsSetEnabled?(id: string, enabled: boolean): Promise<IntegrationInfo[]>;
   remoteGet?(): Promise<RemoteInfo>;
   remoteSet?(cfg: RemoteConfig): Promise<RemoteInfo>;
+  /** Regenerates the access token AND revokes every Google-verified session. */
   remoteRegenerate?(): Promise<RemoteInfo>;
+  /** Store (or clear with null) a Cloudflare named-tunnel token; switches tunnel mode to named/quick. */
+  remoteSetTunnelToken?(token: string | null): Promise<RemoteInfo>;
+  /** Desktop only: fires when remote/tunnel status changes (tunnel URL, download progress, errors); call remoteGet then. */
+  onRemoteChanged?(cb: () => void): () => void;
   dbList(): Promise<Conversation[]>;
   dbSave(c: Conversation): Promise<void>;
   dbDelete(id: string): Promise<void>;

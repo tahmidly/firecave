@@ -2,6 +2,8 @@
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Icon } from "@/components/Icon";
+import { EmptyAvatar, ProjectAvatar, folderName } from "@/components/shell/ProjectAvatar";
+import { cn } from "@/lib/utils";
 
 interface Props {
   cwd: string | null;
@@ -10,46 +12,49 @@ interface Props {
   onPick: (dir: string) => void;
   onBrowse: () => void;
   onNone: () => void;
+  /** Phone layout: 40px trigger and menu rows. */
+  mobile?: boolean;
 }
 
-const base = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+const base = folderName;
 
-/** opencode-style project row under the composer: "D Desktop ⌄" on the left, the full path on the right. */
-export function ProjectPicker({ cwd, recent, onPick, onBrowse, onNone }: Props) {
+/** opencode-style project row under the composer: "[D] Desktop ⌄" on the left, the full path on the right. */
+export function ProjectPicker({ cwd, recent, onPick, onBrowse, onNone, mobile = false }: Props) {
   const name = cwd ? base(cwd) : "No project";
+  const item = mobile ? "min-h-10 text-[14px]" : undefined;
   return (
-    <div className="flex items-center justify-between px-3 pt-2 text-[13px]">
+    <div className={cn("flex items-center justify-between gap-4 px-3 pt-2 text-[13px] leading-4", mobile && "gap-3 pt-1")}>
       <DropdownMenu>
-        <DropdownMenuTrigger className="flex h-7 items-center gap-1.5 rounded-[6px] px-1.5 outline-none hover:bg-accent data-[popup-open]:bg-accent">
-          <span className="flex size-4 items-center justify-center rounded-[4px] bg-layer-4 text-[10px] font-semibold uppercase">{name[0]}</span>
-          <span className="font-medium">{name}</span>
-          <Icon name="chevron-down" className="text-faint" />
+        <DropdownMenuTrigger className={cn(mobile ? "h-10 text-[14px]" : "h-7", "oc-row -ml-1.5 flex min-w-0 items-center gap-1.5 rounded-[6px] px-1.5 font-medium text-foreground outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring")}>
+          {cwd ? <ProjectAvatar name={name} /> : <EmptyAvatar />}
+          <span className="truncate">{name}</span>
+          <Icon name="chevron-down" className="shrink-0 text-icon-muted" />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-72">
+        <DropdownMenuContent align="start" className="w-72 max-w-[calc(100vw-16px)]">
           {recent.length > 0 && (
             <DropdownMenuGroup>
               <DropdownMenuLabel>Recent projects</DropdownMenuLabel>
               {recent.map((r) => (
-                <DropdownMenuItem key={r} onClick={() => onPick(r)}>
-                  <span className="flex size-4 items-center justify-center rounded-[4px] bg-layer-4 text-[10px] font-semibold uppercase">{base(r)[0]}</span>
+                <DropdownMenuItem key={r} className={item} onClick={() => onPick(r)}>
+                  <ProjectAvatar name={base(r)} />
                   <span className="min-w-0 flex-1 truncate">{base(r)}</span>
-                  <span className="max-w-32 truncate text-xs text-faint">{r}</span>
+                  <span className="max-w-32 truncate text-[11px] text-faint">{r}</span>
                 </DropdownMenuItem>
               ))}
             </DropdownMenuGroup>
           )}
           {recent.length > 0 && <DropdownMenuSeparator />}
-          <DropdownMenuItem onClick={onBrowse}>
+          <DropdownMenuItem className={item} onClick={onBrowse}>
             <Icon name="folder-add-left" /> Open folder…
           </DropdownMenuItem>
           {cwd && (
-            <DropdownMenuItem onClick={onNone}>
+            <DropdownMenuItem className={item} onClick={onNone}>
               <Icon name="close" /> No project
             </DropdownMenuItem>
           )}
         </DropdownMenuContent>
       </DropdownMenu>
-      {cwd && <span className="truncate pl-4 text-faint">{cwd}</span>}
+      {cwd && <span className="min-w-0 truncate text-faint" dir="rtl" title={cwd}><bdi>{cwd}</bdi></span>}
     </div>
   );
 }

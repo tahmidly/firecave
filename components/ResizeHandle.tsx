@@ -29,16 +29,21 @@ export function usePaneWidth(key: string, initial: number, min: number, max: num
 }
 
 /**
- * Invisible drag strip on a pane edge (opencode style: a thin line shows on hover).
+ * Drag strip on a pane edge, opencode style: an 8px hit area whose centred pill fades in after a short hover delay and
+ * darkens while dragging. Double-click restores the default width when one is given.
  * side="right" grows the pane when dragged right (left sidebar); side="left" grows it when dragged left (right panel).
  */
-export function ResizeHandle({ width, onWidth, side }: { width: number; onWidth: (w: number) => void; side: "left" | "right" }) {
+export function ResizeHandle({ width, onWidth, side, defaultWidth, className }: { width: number; onWidth: (w: number) => void; side: "left" | "right"; defaultWidth?: number; className?: string }) {
   const [drag, setDrag] = useState(false);
   return (
     <div
       role="separator"
       aria-orientation="vertical"
+      aria-label="Resize"
+      data-dragging={drag || undefined}
+      onDoubleClick={() => defaultWidth && onWidth(defaultWidth)}
       onPointerDown={(e) => {
+        if (e.button !== 0) return;
         e.preventDefault();
         const startX = e.clientX;
         const startW = width;
@@ -56,9 +61,16 @@ export function ResizeHandle({ width, onWidth, side }: { width: number; onWidth:
         window.addEventListener("pointermove", move);
         window.addEventListener("pointerup", up);
       }}
-      className="group relative z-10 -mx-1.5 hidden w-2 shrink-0 cursor-col-resize md:block"
+      className={"group relative z-10 hidden w-2 shrink-0 cursor-col-resize [-webkit-app-region:no-drag] md:block " + (className ?? "-mx-1")}
     >
-      <div className={`absolute inset-y-2 left-1/2 w-px -translate-x-1/2 transition-colors ${drag ? "bg-ring" : "bg-transparent group-hover:bg-border"}`} />
+      <div
+        className={
+          "pointer-events-none absolute top-1/2 left-1/2 h-10 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full transition-[opacity,background-color] " +
+          (drag
+            ? "bg-icon opacity-100 duration-150"
+            : "bg-icon-muted opacity-0 duration-[110ms] group-hover:opacity-100 group-hover:delay-200 group-hover:duration-150")
+        }
+      />
     </div>
   );
 }

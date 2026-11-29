@@ -1,0 +1,63 @@
+plugins {
+    id "com.android.application"
+}
+
+def firecaveUrl = (findProperty("firecaveUrl") ?: "https://firecave.meer.men").toString()
+def firecaveHost = new URI(firecaveUrl).host
+def appVersion = (findProperty("appVersion") ?: "0.0.0").toString()
+def versionParts = (appVersion.replaceFirst("[^0-9.].*", "").tokenize(".") + ["0", "0", "0"]).take(3).collect { it.toInteger() }
+def appVersionCode = Math.max(1, versionParts[0] * 1000000 + versionParts[1] * 1000 + versionParts[2])
+
+// Release signing comes from environment variables (set by CI). Without them the release
+// build falls back to the debug key so a local build still produces an installable APK.
+def keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+def hasReleaseKey = keystorePath != null && !keystorePath.isEmpty() && file(keystorePath).exists()
+
+android {
+    namespace "app.firecave.remote"
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "app.firecave.remote"
+        minSdk 21
+        targetSdk 35
+        versionCode appVersionCode
+        versionName appVersion
+        manifestPlaceholders = [
+            defaultUrl: firecaveUrl,
+            hostName  : firecaveHost,
+        ]
+    }
+
+    signingConfigs {
+        if (hasReleaseKey) {
+            release {
+                storeFile file(keystorePath)
+                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig hasReleaseKey ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+}
+
+dependencies {
+    implementation "com.google.androidbrowserhelper:androidbrowserhelper:2.5.0"
+}

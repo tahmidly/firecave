@@ -1,71 +1,19 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import type { ProviderStatus } from "@/shared/types";
+import { useEffect, useRef, useState } from "react";
 import type { ClaudeStatus, Settings } from "@/shared/types";
-import { Icon, type IconName } from "@/components/Icon";
-import { PluginsManager } from "@/components/PluginsManager";
-import { RemoteSection } from "@/components/RemoteSection";
-import { ApiProvidersCard } from "@/components/ApiProvidersCard";
-import { MODELS, PERMISSION_MODES } from "@/components/chat/Composer";
-import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { getApi } from "@/lib/transport";
-import { Card, Row } from "@/components/settings-ui";
+import { Icon } from "@/components/Icon";
+import { DropdownMenu, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { MenuSurface, TOUCH_SWITCHES } from "@/components/settings-ui";
+import { NAV, pageOf, type SettingsPageId } from "@/components/settings/catalog";
+import { useIsMobile } from "@/lib/use-mobile";
+import { SearchField, SearchResults, reveal, useResults } from "@/components/settings/search";
+import type { SearchResult } from "@/components/settings/catalog";
+import { AccountPage } from "@/components/settings/AccountPage";
+import { AboutPage, AppearancePage, ExtensionsPage, NotificationsPage, PairingPage, PreferencesPage, ProvidersPage, ServersPage, ShortcutsPage } from "@/components/settings/pages";
 import { cn } from "@/lib/utils";
 
-export type SettingsPageId = "preferences" | "appearance" | "providers" | "models" | "extensions" | "pairing" | "about";
-
-const NAV: { label?: string; items: { id: SettingsPageId; label: string; icon: IconName }[] }[] = [
-  {
-    items: [
-      { id: "preferences", label: "Preferences", icon: "sliders" },
-      { id: "appearance", label: "Appearance", icon: "appearance" },
-    ],
-  },
-  {
-    items: [
-      { id: "providers", label: "Providers", icon: "providers" },
-      { id: "models", label: "Models", icon: "models" },
-      { id: "extensions", label: "Extensions", icon: "extensions" },
-      { id: "pairing", label: "Pairing", icon: "monitor" },
-    ],
-  },
-  { items: [{ id: "about", label: "About", icon: "info" }] },
-];
-
-const TITLES: Record<SettingsPageId, [string, string]> = {
-  preferences: ["Preferences", "Customize permissions and default behavior"],
-  appearance: ["Appearance", "Choose how Firecave looks"],
-  providers: ["Providers", "AI command-line tools installed on this computer. Each keeps its own sign-in."],
-  models: ["Models", "Pick the Claude model new sessions start with"],
-  extensions: ["Extensions", "Tools Claude can use in Code mode. They live only in Firecave."],
-  pairing: ["Pairing", "Control this app from your phone or another computer"],
-  about: ["About", "Claude Code installation and credits"],
-};
-
-/** Text-style dropdown like opencode's ("English ⌄"). */
-function Picker({ value, options, onChange }: { value: string; options: { id: string; label: string }[]; onChange: (v: string) => void }) {
-  const current = options.find((o) => o.id === value) ?? options[0];
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger className="flex h-7 items-center gap-1.5 rounded-[6px] px-2 text-[13px] font-medium outline-none hover:bg-accent data-[popup-open]:bg-accent">
-        {current.label}
-        <Icon name="chevron-down" className="text-faint" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56">
-        <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
-          {options.map((o) => (
-            <DropdownMenuRadioItem key={o.id} value={o.id}>
-              {o.label}
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
+export type { SettingsPageId } from "@/components/settings/catalog";
 
 interface Props {
   settings: Settings;
@@ -77,194 +25,257 @@ interface Props {
   initial?: SettingsPageId;
 }
 
+/** opencode's back button: 28px row, muted until hovered. */
+function BackButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex h-7 shrink-0 items-center gap-2 rounded-[6px] px-1.5 text-left text-[13px] text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <Icon name="arrow-left" />
+      <span>{label}</span>
+    </button>
+  );
+}
+
+/** The page bodies, shared by the desktop and phone layouts. */
+function PageBody({ page, settings, status, theme, onTheme, onChange }: Omit<Props, "onBack" | "initial"> & { page: SettingsPageId }) {
+  return (
+    <>
+      {page === "account" && <AccountPage />}
+      {page === "preferences" && <PreferencesPage settings={settings} onChange={onChange} />}
+      {page === "appearance" && <AppearancePage theme={theme} onTheme={onTheme} />}
+      {page === "notifications" && <NotificationsPage />}
+      {page === "shortcuts" && <ShortcutsPage />}
+      {page === "providers" && <ProvidersPage settings={settings} onChange={onChange} />}
+      {page === "extensions" && <ExtensionsPage />}
+      {page === "servers" && <ServersPage status={status} />}
+      {page === "pairing" && <PairingPage />}
+      {page === "about" && <AboutPage status={status} />}
+    </>
+  );
+}
+
+/** Phone page list: one card per nav group, 48px rows with icon, label and chevron (opencode's mobile settings list). */
+function PageList({ onOpen }: { onOpen: (id: SettingsPageId) => void }) {
+  return (
+    <nav aria-label="Settings pages" className="flex flex-col gap-5">
+      {NAV.map((g, i) => (
+        <div key={i} className="overflow-hidden rounded-[10px] bg-layer-1 shadow-[inset_0_0_0_0.5px_var(--border)]">
+          {g.items.map((it) => (
+            <button
+              key={it.id}
+              type="button"
+              onClick={() => onOpen(it.id)}
+              className="group/item flex h-12 w-full items-center gap-3 pl-4 text-left text-[15px] text-foreground outline-none transition-colors active:bg-accent focus-visible:bg-accent"
+            >
+              <Icon name={it.icon} className="shrink-0 text-muted-foreground" />
+              <span className="flex h-full min-w-0 flex-1 items-center gap-3 border-b-[0.5px] border-border pr-3 group-last/item:border-b-0">
+                <span className="min-w-0 flex-1 truncate">{it.label}</span>
+                <Icon name="chevron-right" className="shrink-0 text-faint" />
+              </span>
+            </button>
+          ))}
+        </div>
+      ))}
+    </nav>
+  );
+}
+
+/**
+ * Full-page settings, laid out like opencode's settings screen: a sticky 256px sidebar (back, search, grouped tabs)
+ * beside a 728px content column, both centred in the same 1056px frame as the home page. Under 800px of width the
+ * sidebar becomes a top bar with a page menu.
+ *
+ * Phones (useIsMobile, below 768px) get opencode's mobile pattern instead: a full-screen list of pages under a search
+ * field, and tapping a page pushes it full screen under a bar with a back chevron and the page title. Opening
+ * settings generically (initial "preferences") starts on the list; opening a specific page (Extensions, Pairing…)
+ * goes straight to it.
+ */
 export function SettingsPage({ settings, status, theme, onTheme, onChange, onBack, initial = "preferences" }: Props) {
+  const mobile = useIsMobile();
   const [page, setPage] = useState<SettingsPageId>(initial);
-  const desktop = !!getApi()?.remoteGet;
-  const mode = settings.permissionMode || "acceptEdits";
-  const [providers, setProviders] = useState<ProviderStatus[] | null>(null);
+  // Phone only: whether the page list or a pushed page is showing.
+  const [view, setView] = useState<"list" | "page">(initial === "preferences" ? "list" : "page");
+  const [query, setQuery] = useState("");
+  const search = useResults(query);
+  const scroller = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
-    if (page !== "providers") return;
-    setProviders(null);
-    getApi()?.providersStatus?.().then(setProviders).catch(() => setProviders([]));
-  }, [page]);
+    root.current?.focus({ preventScroll: true });
+  }, []);
+
+  const open = (next: SettingsPageId) => {
+    if (next !== page) scroller.current?.scrollTo({ top: 0 });
+    setPage(next);
+    setView("page");
+  };
+
+  const pick = (r: SearchResult) => {
+    search.setActive(search.results.indexOf(r));
+    open(r.page);
+    if (r.kind === "setting") reveal(r.id);
+  };
+
+  const back = () => {
+    if (query) {
+      setQuery("");
+      return;
+    }
+    onBack();
+  };
+
+  const current = pageOf(page);
+  const body = <PageBody page={page} settings={settings} status={status} theme={theme} onTheme={onTheme} onChange={onChange} />;
+
+  if (mobile)
+    return (
+      <div
+        ref={root}
+        tabIndex={-1}
+        data-testid="settings-screen"
+        className={cn("@container flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-[10px] bg-background shadow-raised outline-none", TOUCH_SWITCHES)}
+      >
+        {view === "list" ? (
+          <div key="list" ref={scroller} className="flex h-full w-full min-w-0 flex-col overflow-y-auto overflow-x-hidden overscroll-contain">
+            <div className="sticky top-0 z-20 flex h-12 shrink-0 items-center bg-background px-2">
+              <button
+                type="button"
+                onClick={onBack}
+                className="flex h-11 items-center gap-2 rounded-[8px] px-2 text-[15px] text-muted-foreground outline-none active:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Icon name="arrow-left" />
+                Back to app
+              </button>
+            </div>
+            <div className="flex flex-col gap-4 px-4 pb-[calc(24px+env(safe-area-inset-bottom))]">
+              <h1 className="px-1 pt-1 text-[22px] font-semibold leading-7 text-foreground">Settings</h1>
+              <SearchField ref={input} touch surface="field" value={query} onChange={setQuery} placeholder="Search settings" onKeyDown={(e) => search.onKeyDown(e, pick)} />
+              {query.trim() ? (
+                <div className="-mx-1">
+                  <SearchResults touch query={query} results={search.results} active={search.active} onPick={pick} onHover={search.setActive} />
+                </div>
+              ) : (
+                <PageList onOpen={open} />
+              )}
+            </div>
+          </div>
+        ) : (
+          <div key={`page-${page}`} ref={scroller} className="flex h-full w-full min-w-0 flex-col overflow-y-auto overflow-x-hidden overscroll-contain">
+            <div className="sticky top-0 z-20 flex h-12 shrink-0 items-center gap-1 border-b-[0.5px] border-border bg-background pl-1 pr-4">
+              <button
+                type="button"
+                aria-label="Back to settings"
+                onClick={() => setView("list")}
+                className="flex size-11 shrink-0 items-center justify-center rounded-[8px] text-muted-foreground outline-none active:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Icon name="chevron-left" size={20} />
+              </button>
+              <h1 className="min-w-0 truncate text-[15px] font-semibold text-foreground">{current.label}</h1>
+            </div>
+            <main className="flex min-h-0 w-full min-w-0 flex-1 flex-col duration-150 animate-in fade-in-0 slide-in-from-right-4 motion-reduce:animate-none">{body}</main>
+          </div>
+        )}
+      </div>
+    );
 
   return (
-    <div className="flex min-h-0 flex-1 justify-center overflow-y-auto rounded-[10px] bg-background shadow-raised">
-      <div className="flex w-full max-w-[1048px] gap-10 px-6">
-        <nav className="sticky top-0 hidden w-60 shrink-0 self-start pt-12 md:block">
-          <button onClick={onBack} className="mb-8 flex h-7 items-center gap-2 rounded-[6px] px-2 text-[13px] font-medium text-muted-foreground hover:text-foreground">
-            <Icon name="arrow-left" /> Back to app
-          </button>
-          <div className="space-y-4">
-            {NAV.map((g, i) => (
-              <div key={i} className="space-y-0.5">
-                {g.items.map((it) => (
-                  <button
-                    key={it.id}
-                    onClick={() => setPage(it.id)}
-                    className={cn(
-                      "flex h-7 w-full items-center gap-2 rounded-[6px] px-2 text-[13px] transition-colors",
-                      page === it.id ? "bg-layer-2 font-medium text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground",
-                    )}
-                  >
-                    <Icon name={it.icon} className={page === it.id ? "text-foreground" : "text-faint"} />
-                    {it.label}
-                  </button>
+    <div
+      ref={root}
+      tabIndex={-1}
+      data-testid="settings-screen"
+      className="@container flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-[10px] bg-background shadow-raised outline-none"
+      onKeyDown={(e) => {
+        // Typing anywhere on the page starts a settings search, as in opencode.
+        const t = e.target as HTMLElement;
+        if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1 || !e.key.trim()) return;
+        if (t.closest("input, textarea, select, [contenteditable=true], [role=menu], [role=listbox]")) return;
+        if (!input.current || input.current.offsetParent === null) return;
+        e.preventDefault();
+        setQuery((q) => q + e.key);
+        input.current.focus({ preventScroll: true });
+      }}
+    >
+      <div
+        ref={scroller}
+        className={cn(
+          "flex h-full w-full min-w-0 flex-col overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+          "@min-[800px]:flex-row @min-[800px]:items-start @min-[800px]:px-6",
+          "@min-[1008px]:px-[max(24px,calc((100%_-_1056px)/2_+_24px))]",
+        )}
+      >
+        {/* Narrow: top bar with back and a page menu. */}
+        <div className="sticky top-0 z-20 flex h-12 shrink-0 items-center justify-between gap-4 border-b-[0.5px] border-border bg-background px-2 @min-[800px]:hidden">
+          <BackButton label="Back to app" onClick={onBack} />
+          <DropdownMenu>
+            <DropdownMenuTrigger className="flex h-7 min-w-0 items-center gap-1.5 rounded-[6px] px-2.5 text-[13px] font-medium text-foreground shadow-[inset_0_0_0_1px_var(--border)] outline-none hover:bg-accent data-[popup-open]:bg-accent">
+              <Icon name={current.icon} className="text-faint" />
+              <span className="truncate">{current.label}</span>
+              <Icon name="chevron-down" className="text-faint" />
+            </DropdownMenuTrigger>
+            <MenuSurface className="max-w-[calc(100vw-32px)]">
+              <DropdownMenuRadioGroup value={page} onValueChange={(v) => open(v as SettingsPageId)}>
+                {NAV.map((g, i) => (
+                  <div key={i}>
+                    {i > 0 && <DropdownMenuSeparator className="my-0.5" />}
+                    {g.items.map((it) => (
+                      <DropdownMenuRadioItem key={it.id} value={it.id} className="h-7 gap-2 rounded-[4px] py-0 pl-3 pr-8 text-[13px] focus:bg-accent">
+                        <Icon name={it.icon} className="text-faint" />
+                        {it.label}
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </div>
+                ))}
+              </DropdownMenuRadioGroup>
+            </MenuSurface>
+          </DropdownMenu>
+        </div>
+
+        {/* Wide: sticky sidebar. */}
+        <aside className="sticky top-0 hidden h-full w-60 min-w-60 shrink-0 self-start pb-12 pl-4 pr-6 pt-[50px] @min-[800px]:block @min-[1008px]:w-64 @min-[1008px]:min-w-64 @min-[1008px]:pl-0 @min-[1008px]:pr-3">
+          <nav className="flex h-full w-full flex-col gap-4">
+            <div className="mb-7">
+              <BackButton label={query ? "Back to settings" : "Back to app"} onClick={back} />
+            </div>
+            <SearchField ref={input} value={query} onChange={setQuery} onKeyDown={(e) => search.onKeyDown(e, pick)} />
+            {query.trim() ? (
+              <SearchResults query={query} results={search.results} active={search.active} onPick={pick} onHover={search.setActive} />
+            ) : (
+              <div role="tablist" aria-orientation="vertical" className="flex min-h-0 w-full flex-col gap-4 overflow-y-auto [scrollbar-width:none]">
+                {NAV.map((g, i) => (
+                  <div key={i} className="flex w-full flex-col gap-1">
+                    {g.items.map((it) => {
+                      const selected = page === it.id;
+                      return (
+                        <button
+                          key={it.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={selected}
+                          onClick={() => open(it.id)}
+                          className={cn(
+                            "flex h-7 w-full shrink-0 items-center gap-2 rounded-[6px] px-1.5 text-left text-[13px] outline-none transition-colors duration-100 focus-visible:ring-2 focus-visible:ring-ring",
+                            selected ? "bg-layer-2 text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                          )}
+                        >
+                          <Icon name={it.icon} className={selected ? "text-foreground" : "text-faint"} />
+                          {it.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 ))}
               </div>
-            ))}
-          </div>
-        </nav>
+            )}
+          </nav>
+        </aside>
 
-        <main className="min-w-0 max-w-[720px] flex-1 pb-16 pt-12">
-          <div className="mb-6 flex items-center gap-2 md:hidden">
-            <Button variant="ghost" size="sm" onClick={onBack}>
-              <Icon name="arrow-left" /> Back
-            </Button>
-            <Picker value={page} options={NAV.flatMap((g) => g.items).map((i) => ({ id: i.id, label: i.label }))} onChange={(v) => setPage(v as SettingsPageId)} />
-          </div>
-          <h1 className="text-[16px] font-medium">{TITLES[page][0]}</h1>
-          <p className="mb-8 mt-1 text-[14px] text-muted-foreground">{TITLES[page][1]}</p>
-
-          {page === "preferences" && (
-            <Card title="General">
-              <Row title="Auto-accept permissions" description="Let Claude edit files without asking. Commands still ask for approval.">
-                <Switch checked={mode === "acceptEdits"} onCheckedChange={(v) => onChange("permissionMode", v ? "acceptEdits" : "default")} />
-              </Row>
-              <Row title="Permission mode" description="How Claude asks before changing your project.">
-                <Picker value={mode} options={PERMISSION_MODES.map((m) => ({ id: m.id, label: m.label }))} onChange={(v) => onChange("permissionMode", v)} />
-              </Row>
-              <Row
-                title="Default project folder"
-                description={settings.defaultDir ? <span className="font-mono text-[12px]">{settings.defaultDir}</span> : "New Code sessions start without a folder."}
-              >
-                <div className="flex gap-1.5">
-                  {settings.defaultDir && (
-                    <Button variant="ghost" size="sm" onClick={() => onChange("defaultDir", "")}>
-                      Clear
-                    </Button>
-                  )}
-                  {desktop && (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={async () => {
-                        const f = await getApi()?.selectFolder();
-                        if (f) onChange("defaultDir", f);
-                      }}
-                    >
-                      Browse
-                    </Button>
-                  )}
-                </div>
-              </Row>
-            </Card>
-          )}
-
-          {page === "appearance" && (
-            <Card title="Theme">
-              <Row title="Color scheme" description="Firecave purple, in light or dark.">
-                <div className="flex gap-2">
-                  {(["dark", "light"] as const).map((t) => (
-                    <button
-                      key={t}
-                      onClick={() => onTheme(t)}
-                      className={cn(
-                        "w-28 overflow-hidden rounded-[8px] text-left text-[12px] font-medium shadow-btn",
-                        theme === t ? "ring-2 ring-primary" : "opacity-80 hover:opacity-100",
-                      )}
-                    >
-                      <div className={cn("h-12 p-2", t === "dark" ? ("bg-[#0c0a14]") : "bg-[#f6f3fd]")}>
-                        <div className={cn("h-full rounded-[4px]", t === "dark" ? "bg-[#1d1830]" : "bg-white shadow-sm")} />
-                      </div>
-                      <div className="bg-layer-2 px-2 py-1 capitalize">{t}</div>
-                    </button>
-                  ))}
-                </div>
-              </Row>
-            </Card>
-          )}
-
-          {page === "providers" && (
-            <>
-              <Card title="Installed on this computer">
-                {providers === null && <Row title="Checking…" description="Looking for installed CLIs" />}
-                {providers?.filter((pr) => pr.kind !== "api").map((pr) => (
-                  <Row
-                    key={pr.id}
-                    title={
-                      <span className="flex items-center gap-2">
-                        {pr.name}
-                        {pr.version && <span className="rounded-[4px] bg-layer-2 px-1.5 text-[11px] font-normal text-muted-foreground">{pr.version.split(" ")[0]}</span>}
-                      </span>
-                    }
-                    description={!pr.installed ? "Not installed" : pr.loggedIn ? (pr.path ? <span className="font-mono text-[12px]">{pr.path}</span> : "Ready") : pr.hint}
-                  >
-                    {pr.id !== "claude" && pr.installed && (
-                      <Switch
-                        aria-label={`Show ${pr.name} in the model menu`}
-                        checked={(settings.providersEnabled ?? "").split(",").includes(pr.id)}
-                        onCheckedChange={(v) => {
-                          const cur = new Set((settings.providersEnabled ?? "").split(",").filter(Boolean));
-                          if (v) cur.add(pr.id);
-                          else cur.delete(pr.id);
-                          onChange("providersEnabled", [...cur].join(","));
-                        }}
-                      />
-                    )}
-                    <span className={cn("flex items-center gap-1.5 text-[13px] font-medium", pr.installed && pr.loggedIn ? "text-success" : pr.installed ? "text-warning" : "text-faint")}>
-                      <span className={cn("size-1.5 rounded-full", pr.installed && pr.loggedIn ? "bg-success" : pr.installed ? "bg-warning" : "bg-faint")} />
-                      {pr.installed && pr.loggedIn ? "Ready" : pr.installed ? "Sign in needed" : "Not found"}
-                    </span>
-                  </Row>
-                ))}
-              </Card>
-              <ApiProvidersCard />
-              <p className="text-[13px] leading-5 text-faint">
-                Switch a provider on to show its models in the composer's model menu. Claude Code is always on. Firecave runs the official CLI and never reads or copies its credentials. Plugins, effort and Allow-once approvals currently apply to Claude Code only.
-              </p>
-            </>
-          )}
-
-          {page === "models" && (
-            <Card title="Default model">
-              {MODELS.map((m) => (
-                <Row key={m.id} title={m.label} description={m.hint}>
-                  <Switch checked={(settings.defaultModel || "default") === m.id} onCheckedChange={(v) => v && onChange("defaultModel", m.id)} />
-                </Row>
-              ))}
-            </Card>
-          )}
-
-          {page === "extensions" && <PluginsManager />}
-
-          {page === "pairing" &&
-            (desktop ? (
-              <RemoteSection />
-            ) : (
-              <Card>
-                <Row title="Managed on the computer" description="Pairing can only be changed in the desktop app." />
-              </Card>
-            ))}
-
-          {page === "about" && (
-            <>
-              <Card title="Claude Code">
-                <Row title="Installation" description={status?.path ?? "Not detected"}>
-                  <span className="text-[13px] text-muted-foreground">{status?.version ?? "—"}</span>
-                </Row>
-                <Row
-                  title="Account"
-                  description={status?.loggedIn ? `Signed in via ${status.authMethod}` : "Not signed in — run `claude auth login` in a terminal"}
-                >
-                  <span className={cn("text-[13px] font-medium", status?.loggedIn ? "text-success" : "text-destructive")}>{status?.loggedIn ? status.subscriptionType ?? "Signed in" : "Signed out"}</span>
-                </Row>
-              </Card>
-              <Card title="Credits">
-                <Row title="Design" description="Visual design, colour tokens and icons adapted from opencode (MIT License, © 2025 opencode). See THIRD_PARTY_NOTICES.md." />
-              </Card>
-            </>
-          )}
+        {/* Content column. The 4px inline padding leaves room for raised card shadows. */}
+        <main className="flex min-h-full w-full min-w-0 max-w-[728px] flex-1 flex-col px-0 @min-[800px]:px-1 @min-[1008px]:-mr-1 @min-[1008px]:ml-7">
+          {body}
         </main>
       </div>
     </div>

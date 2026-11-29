@@ -1,13 +1,25 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { ProviderId, ProviderStatus } from "@/shared/types";
-import { ShieldCheck } from "lucide-react";
-import { Icon } from "@/components/Icon";
-import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Icon, type IconName } from "@/components/Icon";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { useIsMobile, useIsTouch } from "@/lib/use-mobile";
+import { BottomSheet, SheetOption, SheetSection } from "./BottomSheet";
+import "./chat.css";
 
 export const MODELS = [
   { id: "default", label: "Default", hint: "Your Claude Code default" },
@@ -71,24 +83,62 @@ interface Props {
   extra?: React.ReactNode;
 }
 
-const chip = "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[6px] px-2 text-[13px] text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground data-[popup-open]:bg-accent";
+/** opencode's ghost-muted toolbar chip: 28px tall, muted text, a soft overlay on hover or while its menu is open. */
+const chip =
+  "inline-flex h-7 min-w-0 shrink-0 items-center gap-1.5 rounded-[6px] px-2 text-[13px] font-[440] leading-4 tracking-[-0.04px] text-muted-foreground outline-none transition-[background-color,color,opacity] hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-[popup-open]:bg-accent data-[popup-open]:text-foreground";
+
+const Chevron = () => (
+  <span className="-ml-0.5 -mr-1 flex shrink-0 text-faint">
+    <Icon name="chevron-down" />
+  </span>
+);
+
+/** A radio list item with a title and an optional muted hint, as in opencode's pickers. */
+function Option({ label, hint }: { label: string; hint?: string }) {
+  return (
+    <div className="flex min-w-0 flex-col py-0.5">
+      <span className="truncate">{label}</span>
+      {hint && <span className="truncate text-[12px] text-faint">{hint}</span>}
+    </div>
+  );
+}
+
+function TipChip({ tip, children }: { tip: ReactNode; children: ReactNode }) {
+  return (
+    <Tooltip>
+      {children}
+      <TooltipContent>{tip}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+const ADD_ITEMS: { icon: IconName; label: string; shortcut: string }[] = [
+  { icon: "photo", label: "Attach files", shortcut: "Ctrl U" },
+  { icon: "prompt", label: "Commands", shortcut: "/" },
+  { icon: "file-document", label: "Context", shortcut: "@" },
+  { icon: "terminal", label: "Shell", shortcut: "!" },
+];
 
 export function Composer(p: Props) {
   const ref = useRef<HTMLTextAreaElement>(null);
+  const mobile = useIsMobile();
+  const touch = useIsTouch();
+  // Phones: 1 to 6 lines of 24px text plus padding; desktop: up to ~10 lines.
+  const maxHeight = mobile ? 160 : 240;
 
-  // Auto-grow up to ~10 lines; re-measure when the width changes (wrapping changes the height).
+  // Auto-grow; re-measure when the width changes (wrapping changes the height).
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     const fit = () => {
       el.style.height = "auto";
-      el.style.height = Math.min(el.scrollHeight, 240) + "px";
+      el.style.height = Math.min(el.scrollHeight, maxHeight) + "px";
     };
     fit();
     const ro = new ResizeObserver(fit);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [p.value]);
+  }, [p.value, maxHeight]);
 
   const canSend = !p.disabled && !!p.value.trim();
   /** Built-in CLIs have fixed model lists; API providers list the model ids the user entered. */
@@ -103,148 +153,395 @@ export function Composer(p: Props) {
   const effort = EFFORTS.find((e) => e.id === p.effort) ?? EFFORTS[0];
   const perm = PERMISSION_MODES.find((m) => m.id === p.permission) ?? PERMISSION_MODES[0];
 
+  if (mobile)
+    return (
+      <MobileComposer
+        p={p}
+        taRef={ref}
+        touch={touch}
+        canSend={canSend}
+        modelsFor={modelsFor}
+        usable={usable}
+        modelLabel={model?.label ?? "Select model"}
+        providerName={pm.name}
+        effortLabel={effort.label}
+        permLabel={perm.label}
+      />
+    );
+
   return (
     <div className={cn("mx-auto w-full max-w-[744px] px-3 pb-3", p.className)}>
-      <div className="rounded-xl bg-background shadow-raised transition-shadow focus-within:shadow-floating dark:bg-layer-1">
+      <form
+        className="oc-composer group/composer relative w-full overflow-clip rounded-xl bg-background shadow-raised dark:bg-layer-1"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (canSend && !p.running) p.onSend();
+        }}
+        onMouseDown={(e) => {
+          // Clicking the composer's empty space puts the caret in the editor, as opencode does.
+          if (e.target === e.currentTarget) {
+            e.preventDefault();
+            ref.current?.focus();
+          }
+        }}
+      >
         <textarea
           ref={ref}
           value={p.value}
           onChange={(e) => p.onChange(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            // On touch devices Enter is a newline (the soft keyboard has no Shift+Enter); send with the button.
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !touch) {
               e.preventDefault();
               if (canSend && !p.running) p.onSend();
             }
           }}
           rows={1}
           disabled={p.disabled}
-          placeholder={p.placeholder ?? "Message Claude…"}
-          className="block max-h-60 w-full resize-none bg-transparent px-4 pb-2 pt-4 text-[13px] leading-5 outline-none placeholder:text-faint disabled:opacity-60"
+          placeholder={p.placeholder ?? "Ask anything…"}
+          className="relative z-10 block max-h-60 w-full resize-none bg-transparent pb-2 pe-3 ps-4 pt-4 text-[13px] font-[440] leading-5 text-foreground outline-none placeholder:text-faint disabled:opacity-60"
         />
-        <div className="flex h-11 items-center gap-0.5 px-2">
-          <DropdownMenu>
-            <DropdownMenuTrigger className={cn(chip, "w-7 justify-center px-0")} aria-label="Add">
-              <Icon name="plus" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" side="top" className="w-56">
-              <DropdownMenuGroup>
-                <DropdownMenuLabel>Add</DropdownMenuLabel>
-                <DropdownMenuRadioGroup value="" onValueChange={() => p.onPickFolder()}>
-                  <DropdownMenuRadioItem value="folder" disabled={p.mode === "chat"}>
-                    <Icon name="folder" className="text-faint" /> Project folder…
-                  </DropdownMenuRadioItem>
-                </DropdownMenuRadioGroup>
-              </DropdownMenuGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
 
-
-          {p.mode === "code" && (
-            <>
-          <Tooltip>
-            <TooltipTrigger render={<button onClick={p.onPickFolder} className={cn(chip, p.cwd && "text-foreground")} />}>
-              <Icon name="folder" className={cn(p.cwd ? "text-primary" : "text-faint")} />
-              <span className="max-w-40 truncate">{p.cwd ? p.cwd.split(/[\\/]/).pop() : "Select project"}</span>
-            </TooltipTrigger>
-            <TooltipContent>{p.cwd ?? "Choose the folder Claude works in"}</TooltipContent>
-          </Tooltip>
-
-          <DropdownMenu>
-            <DropdownMenuTrigger className={chip}>
-              <ShieldCheck className="size-4 text-faint" />
-              {perm.label}
-              <Icon name="chevron-down" className="text-faint" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" side="top" className="w-60">
-              <DropdownMenuGroup>
-<DropdownMenuLabel>Permissions</DropdownMenuLabel>
-              <DropdownMenuRadioGroup value={p.permission} onValueChange={p.onPermission}>
-                {PERMISSION_MODES.map((m) => (
-                  <DropdownMenuRadioItem key={m.id} value={m.id}>
-                    <div>
-                      <div>{m.label}</div>
-                      <div className="text-xs text-muted-foreground">{m.hint}</div>
-                    </div>
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-</DropdownMenuGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-            </>
-          )}
-
-          <div className="ml-auto flex items-center gap-1">
-            {p.provider === "claude" && (
+        <div className="flex h-11 shrink-0 items-center px-2">
+          {/* Add menu */}
+          <div className="flex shrink-0 items-center">
             <DropdownMenu>
-              <DropdownMenuTrigger className={chip}>
-                <Icon name="brain" className="text-faint" />
-                {effort.label}
-                <Icon name="chevron-down" className="text-faint" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" side="top" className="w-52">
+              <TipChip tip="Add">
+                <TooltipTrigger render={<DropdownMenuTrigger className={cn(chip, "w-7 justify-center px-0")} aria-label="Add" />}>
+                  <Icon name="plus" />
+                </TooltipTrigger>
+              </TipChip>
+              <DropdownMenuContent align="start" side="top" sideOffset={8} className="w-60">
                 <DropdownMenuGroup>
-<DropdownMenuLabel>Thinking effort</DropdownMenuLabel>
-                <DropdownMenuRadioGroup value={p.effort} onValueChange={p.onEffort}>
-                  {EFFORTS.map((e) => (
-                    <DropdownMenuRadioItem key={e.id} value={e.id}>
-                      <div>
-                        <div>{e.label}</div>
-                        {e.hint && <div className="text-xs text-muted-foreground">{e.hint}</div>}
-                      </div>
-                    </DropdownMenuRadioItem>
+                  {ADD_ITEMS.map((it) => (
+                    <DropdownMenuItem key={it.label} disabled>
+                      <Icon name={it.icon} className="text-faint" />
+                      {it.label}
+                      <DropdownMenuShortcut>{it.shortcut}</DropdownMenuShortcut>
+                    </DropdownMenuItem>
                   ))}
-                </DropdownMenuRadioGroup>
-</DropdownMenuGroup>
+                </DropdownMenuGroup>
+                <DropdownMenuSeparator />
+                <DropdownMenuGroup>
+                  <DropdownMenuItem disabled={p.mode === "chat"} onClick={() => p.onPickFolder()}>
+                    <Icon name="folder" className="text-faint" />
+                    Project folder…
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
               </DropdownMenuContent>
             </DropdownMenu>
-            )}
+          </div>
 
-            <DropdownMenu>
-              <DropdownMenuTrigger className={chip}>
-                <span className="text-faint">{pm.name}</span>
-                <span className="text-faint">/</span>
-                <span className="text-foreground">{model.label}</span>
-                <Icon name="chevron-down" className="text-faint" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" side="top" className="w-56">
-                {(usable.length ? usable : [{ id: "claude" as ProviderId, name: "Claude Code", loggedIn: true, installed: true }]).map((prov) => (
-                  <DropdownMenuGroup key={prov.id}>
-                    <DropdownMenuLabel className="flex items-center justify-between">
-                      {modelsFor(prov.id).name}
-                      {!prov.loggedIn && <span className="text-[11px] font-normal text-warning">not signed in</span>}
-                    </DropdownMenuLabel>
-                    <DropdownMenuRadioGroup value={p.provider === prov.id ? p.model : ""} onValueChange={(v) => p.onModel(v, prov.id)}>
-                      {modelsFor(prov.id).models.map((m) => (
-                        <DropdownMenuRadioItem key={prov.id + m.id} value={m.id}>
-                          <div>
-                            <div>{m.label}</div>
-                            <div className="text-xs text-muted-foreground">{m.hint}</div>
-                          </div>
-                        </DropdownMenuRadioItem>
-                      ))}
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuGroup>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
+          {/* Selectors: agent-like permission mode, model, thinking variant, project. */}
+          <div className="oc-composer-controls me-3 ms-1 h-full min-w-0 flex-1 overflow-x-auto overscroll-x-contain">
+            <div className="flex h-full w-max min-w-full items-center gap-0.5">
+              {p.mode === "code" && (
+                <DropdownMenu>
+                  <TipChip tip="Choose permission mode">
+                    <TooltipTrigger render={<DropdownMenuTrigger className={cn(chip, "max-w-[220px]")} />}>
+                      <span className="truncate leading-5">{perm.label}</span>
+                      <Chevron />
+                    </TooltipTrigger>
+                  </TipChip>
+                  <DropdownMenuContent align="start" side="top" sideOffset={8} className="w-60">
+                    <DropdownMenuGroup>
+                      <DropdownMenuLabel>Permissions</DropdownMenuLabel>
+                      <DropdownMenuRadioGroup value={p.permission} onValueChange={p.onPermission}>
+                        {PERMISSION_MODES.map((m) => (
+                          <DropdownMenuRadioItem key={m.id} value={m.id}>
+                            <Option label={m.label} hint={m.hint} />
+                          </DropdownMenuRadioItem>
+                        ))}
+                      </DropdownMenuRadioGroup>
+                    </DropdownMenuGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
 
+              <DropdownMenu>
+                <TipChip tip="Choose model">
+                  <TooltipTrigger render={<DropdownMenuTrigger className={cn(chip, "max-w-[280px] justify-start")} />}>
+                    <span className="flex min-w-0 whitespace-nowrap leading-4">
+                      <bdi className="min-w-0 shrink-[2] truncate text-faint">{pm.name}</bdi>
+                      <span className="oc-slash" aria-hidden="true" />
+                      <bdi className="min-w-0 truncate">{model?.label ?? "Select model"}</bdi>
+                    </span>
+                    <Chevron />
+                  </TooltipTrigger>
+                </TipChip>
+                <DropdownMenuContent align="start" side="top" sideOffset={8} className="max-h-[min(420px,var(--available-height))] w-64">
+                  {(usable.length ? usable : [{ id: "claude" as ProviderId, name: "Claude Code", loggedIn: true, installed: true }]).map((prov) => (
+                    <DropdownMenuGroup key={prov.id}>
+                      <DropdownMenuLabel className="flex items-center justify-between">
+                        {modelsFor(prov.id).name}
+                        {!prov.loggedIn && <span className="text-[11px] font-normal text-warning">not signed in</span>}
+                      </DropdownMenuLabel>
+                      <DropdownMenuRadioGroup value={p.provider === prov.id ? p.model : ""} onValueChange={(v) => p.onModel(v, prov.id)}>
+                        {modelsFor(prov.id).models.map((m) => (
+                          <DropdownMenuRadioItem key={prov.id + m.id} value={m.id}>
+                            <Option label={m.label} hint={m.hint} />
+                          </DropdownMenuRadioItem>
+                        ))}
+                      </DropdownMenuRadioGroup>
+                    </DropdownMenuGroup>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+
+              {p.provider === "claude" && (
+                <DropdownMenu>
+                  <TipChip tip="Choose thinking effort">
+                    <TooltipTrigger render={<DropdownMenuTrigger className={cn(chip, p.effort === "default" && "oc-variant-default")} />}>
+                      <span className="truncate leading-5">{effort.label}</span>
+                      <Chevron />
+                    </TooltipTrigger>
+                  </TipChip>
+                  <DropdownMenuContent align="start" side="top" sideOffset={8} className="w-52">
+                    <DropdownMenuGroup>
+                      <DropdownMenuLabel>Thinking effort</DropdownMenuLabel>
+                      <DropdownMenuRadioGroup value={p.effort} onValueChange={p.onEffort}>
+                        {EFFORTS.map((e) => (
+                          <DropdownMenuRadioItem key={e.id} value={e.id}>
+                            <Option label={e.label} hint={e.hint} />
+                          </DropdownMenuRadioItem>
+                        ))}
+                      </DropdownMenuRadioGroup>
+                    </DropdownMenuGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+
+              {p.mode === "code" && (
+                <TipChip tip={p.cwd ?? "Choose the folder Claude works in"}>
+                  <TooltipTrigger render={<button type="button" onClick={p.onPickFolder} className={cn(chip, "max-w-[200px]", p.cwd && "text-foreground")} />}>
+                    <Icon name="folder" className={cn("shrink-0", p.cwd ? "text-muted-foreground" : "text-faint")} />
+                    <span className="truncate leading-5">{p.cwd ? p.cwd.split(/[\\/]/).pop() : "Select project"}</span>
+                  </TooltipTrigger>
+                </TipChip>
+              )}
+            </div>
+          </div>
+
+          {/* Actions */}
+          <div className="flex shrink-0 items-center gap-1">
             {p.extra}
             {p.running ? (
-              <Tooltip>
-                <TooltipTrigger render={<button className="btn-submit ml-1 flex size-7 items-center justify-center rounded-md p-[6px]" onClick={p.onStop} />}>
+              <TipChip tip="Stop">
+                <TooltipTrigger
+                  render={<button type="button" className="btn-submit flex size-7 items-center justify-center rounded-md p-[6px] outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2" onClick={p.onStop} aria-label="Stop" />}
+                >
                   <Icon name="stop" />
                 </TooltipTrigger>
-                <TooltipContent>Stop generating</TooltipContent>
-              </Tooltip>
+              </TipChip>
             ) : (
-              <button className="btn-submit ml-1 flex size-7 items-center justify-center rounded-md p-[6px]" disabled={!canSend} onClick={p.onSend} aria-label="Send">
-                <Icon name="arrow-up" />
+              <TipChip tip="Send">
+                <TooltipTrigger
+                  render={
+                    <button
+                      type="submit"
+                      className="btn-submit flex size-7 items-center justify-center rounded-md p-[6px] outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                      disabled={!canSend}
+                      aria-label="Send"
+                    />
+                  }
+                >
+                  <Icon name="arrow-up" />
+                </TooltipTrigger>
+              </TipChip>
+            )}
+          </div>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+type ModelList = { name: string; models: { id: string; label: string; hint: string }[] };
+
+/**
+ * Phone composer, after opencode's touch composer: a full-width editor with 16px text that grows 1→6 lines,
+ * then one compact row — "+" menu, a single settings chip (permissions, model, effort, project) and a 40px round send/stop.
+ * Every menu opens as a bottom sheet.
+ */
+function MobileComposer({
+  p,
+  taRef,
+  touch,
+  canSend,
+  modelsFor,
+  usable,
+  modelLabel,
+  providerName,
+  effortLabel,
+  permLabel,
+}: {
+  p: Props;
+  taRef: RefObject<HTMLTextAreaElement | null>;
+  touch: boolean;
+  canSend: boolean;
+  modelsFor: (id: ProviderId) => ModelList;
+  usable: ProviderStatus[];
+  modelLabel: string;
+  providerName: string;
+  effortLabel: string;
+  permLabel: string;
+}) {
+  const [sheet, setSheet] = useState<null | "add" | "settings">(null);
+  const close = () => setSheet(null);
+  const folder = p.cwd ? (p.cwd.split(/[\/]/).pop() ?? p.cwd) : null;
+  const providers = usable.length ? usable : [{ id: "claude" as ProviderId, name: "Claude Code", loggedIn: true, installed: true } as ProviderStatus];
+
+  // Compact summary on the chip: model, then effort and project when they say something.
+  const summary = [p.provider === "claude" ? modelLabel : `${providerName} / ${modelLabel}`, p.provider === "claude" && p.effort !== "default" ? effortLabel : null, p.mode === "code" ? (folder ?? "No project") : null].filter(Boolean);
+
+  const pickFolder = () => {
+    close();
+    p.onPickFolder();
+  };
+
+  return (
+    <div className={cn("w-full px-2 pb-[max(8px,env(safe-area-inset-bottom))]", p.className)}>
+      <form
+        className="oc-composer relative w-full overflow-clip rounded-2xl bg-background shadow-raised dark:bg-layer-1"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (canSend && !p.running) p.onSend();
+        }}
+      >
+        <textarea
+          ref={taRef}
+          value={p.value}
+          onChange={(e) => p.onChange(e.target.value)}
+          onKeyDown={(e) => {
+            // A hardware keyboard on a narrow window keeps Enter-to-send; soft keyboards get a newline.
+            if (!touch && e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              if (canSend && !p.running) p.onSend();
+            }
+          }}
+          rows={1}
+          enterKeyHint={touch ? "enter" : "send"}
+          disabled={p.disabled}
+          placeholder={p.placeholder ?? "Ask anything…"}
+          className="touch-input relative z-10 block max-h-40 w-full resize-none bg-transparent px-4 pb-1 pt-3 text-[16px] font-[440] leading-6 text-foreground outline-none placeholder:text-faint disabled:opacity-60"
+        />
+
+        <div className="flex h-12 min-w-0 items-center gap-1 px-1.5 pb-1">
+          <button
+            type="button"
+            aria-label="Add"
+            onClick={() => setSheet("add")}
+            className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground outline-none active:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <Icon name="plus" size={18} />
+          </button>
+
+          <button
+            type="button"
+            aria-label="Session settings"
+            aria-haspopup="dialog"
+            onClick={() => setSheet("settings")}
+            className={cn(
+              "flex h-9 min-w-0 shrink items-center gap-1.5 rounded-full px-3 text-[14px] font-[440] text-muted-foreground outline-none active:bg-accent focus-visible:ring-2 focus-visible:ring-ring",
+              sheet === "settings" && "bg-accent text-foreground",
+            )}
+          >
+            <Icon name="sliders" className="shrink-0 text-faint" />
+            <span className="min-w-0 truncate">{summary.join(" · ")}</span>
+            <Icon name="chevron-down" size={14} className="shrink-0 text-faint" />
+          </button>
+
+          <div className="ms-auto flex shrink-0 items-center gap-1">
+            {p.extra}
+            {p.running ? (
+              <button
+                type="button"
+                onClick={p.onStop}
+                aria-label="Stop"
+                className="btn-submit flex size-10 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+              >
+                <Icon name="stop" size={18} />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={!canSend}
+                aria-label="Send"
+                className="btn-submit flex size-10 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+              >
+                <Icon name="arrow-up" size={18} />
               </button>
             )}
           </div>
         </div>
-      </div>
+      </form>
+
+      <BottomSheet open={sheet === "add"} onOpenChange={(o) => !o && close()} title="Add">
+        <SheetSection label="Attach">
+          {ADD_ITEMS.map((it) => (
+            <SheetOption key={it.label} icon={it.icon} label={it.label} disabled onSelect={close} />
+          ))}
+        </SheetSection>
+        {p.mode === "code" && (
+          <SheetSection label="Project">
+            <SheetOption icon="folder" label="Project folder…" hint={p.cwd ?? undefined} onSelect={pickFolder} />
+          </SheetSection>
+        )}
+      </BottomSheet>
+
+      <BottomSheet open={sheet === "settings"} onOpenChange={(o) => !o && close()} title="Session">
+        {p.mode === "code" && (
+          <SheetSection label="Project">
+            <SheetOption
+              icon="folder"
+              label={folder ?? "Select project"}
+              hint={p.cwd ?? "Choose the folder Claude works in"}
+              trailing={<Icon name="chevron-right" className="shrink-0 text-faint" />}
+              onSelect={pickFolder}
+            />
+          </SheetSection>
+        )}
+
+        {p.mode === "code" && (
+          <SheetSection label={`Permissions · ${permLabel}`}>
+            {PERMISSION_MODES.map((m) => (
+              <SheetOption key={m.id} label={m.label} hint={m.hint} selected={p.permission === m.id} onSelect={() => p.onPermission(m.id)} />
+            ))}
+          </SheetSection>
+        )}
+
+        {providers.map((prov) => {
+          const list = modelsFor(prov.id);
+          return (
+            <SheetSection
+              key={prov.id}
+              label={`Model · ${list.name}`}
+              aside={!prov.loggedIn ? <span className="normal-case tracking-normal text-warning">not signed in</span> : undefined}
+            >
+              {list.models.map((m) => (
+                <SheetOption
+                  key={prov.id + m.id}
+                  label={m.label}
+                  hint={m.hint}
+                  selected={p.provider === prov.id && p.model === m.id}
+                  onSelect={() => {
+                    p.onModel(m.id, prov.id);
+                    close();
+                  }}
+                />
+              ))}
+            </SheetSection>
+          );
+        })}
+
+        {p.provider === "claude" && (
+          <SheetSection label={`Thinking effort · ${effortLabel}`}>
+            {EFFORTS.map((e) => (
+              <SheetOption key={e.id} label={e.label} hint={e.hint || undefined} selected={p.effort === e.id} onSelect={() => p.onEffort(e.id)} />
+            ))}
+          </SheetSection>
+        )}
+      </BottomSheet>
     </div>
   );
 }

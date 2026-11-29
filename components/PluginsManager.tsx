@@ -4,8 +4,9 @@ import { uid } from "@/lib/utils";
 import { useCallback, useEffect, useState } from "react";
 import type { Plugin, PluginKind, PluginsState } from "@/shared/types";
 import { getApi } from "@/lib/transport";
+import { onCloudApplied } from "@/lib/cloud-events";
 import { Icon, type IconName } from "@/components/Icon";
-import { Btn, Card, Field, Row, Segmented } from "@/components/settings-ui";
+import { Btn, Card, Empty, Field, IconBtn, Note, Row, Segmented, Tag, TextArea } from "@/components/settings-ui";
 import { Switch } from "@/components/ui/switch";
 
 const KINDS: { id: PluginKind; label: string; hint: string; icon: IconName }[] = [
@@ -63,6 +64,8 @@ export function PluginsManager() {
 
   useEffect(() => {
     void load();
+    // Plugins changed by cloud sync from another computer.
+    return onCloudApplied(() => void load());
   }, [load]);
 
   function reset() {
@@ -103,8 +106,8 @@ export function PluginsManager() {
 
   if (!api?.pluginsList) {
     return (
-      <Card>
-        <Row title="Managed on the computer" description="Plugins can only be changed in the desktop app, not from a remote device." />
+      <Card title="Plugins" searchId="plugins">
+        <Row title="Managed in the desktop app" description="Plugins can only be changed on the computer running Firecave, not from a paired device." />
       </Card>
     );
   }
@@ -115,6 +118,7 @@ export function PluginsManager() {
     <>
       <Card title="Isolation">
         <Row
+          searchId="isolation"
           title="Separate from Claude"
           description={
             state?.isolate
@@ -128,50 +132,56 @@ export function PluginsManager() {
 
       <Card
         title="Plugins"
+        searchId="plugins"
+        variant="catalog"
         action={
           !adding && (
-            <Btn onClick={() => setAdding(true)}>
+            <Btn variant="ghost" size="small" onClick={() => setAdding(true)}>
               <Icon name="plus" size={14} /> Add plugin
             </Btn>
           )
         }
       >
-        {state?.plugins.length === 0 && !adding && <Row title="No plugins yet" description="Add one to give Claude new tools in Code mode." />}
+        {state?.plugins.length === 0 && !adding && <Empty>No plugins yet. Add one to give Claude new tools in Code mode.</Empty>}
         {state?.plugins.map((p) => {
           const K = KINDS.find((k) => k.id === p.kind)!;
           return (
             <Row
               key={p.id}
               title={
-                <span className="flex items-center gap-2">
-                  <Icon name={K.icon} className="text-faint" />
-                  {p.name}
-                  <span className="rounded-[4px] bg-layer-2 px-1.5 text-[11px] font-normal text-muted-foreground">{K.label}</span>
-                </span>
-              }
-              description={
-                <span className="block truncate font-mono text-[12px]" title={describe(p)}>
-                  {describe(p)}
+                <span className="flex min-w-0 items-center gap-3">
+                  <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-[6px] bg-background text-muted-foreground shadow-[inset_0_0_0_0.5px_var(--border)]">
+                    <Icon name={K.icon} />
+                  </span>
+                  <span className="flex min-w-0 flex-col">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className="truncate">{p.name}</span>
+                      <Tag>{K.label}</Tag>
+                    </span>
+                    <span className="block truncate font-mono text-[12px] font-normal leading-5 text-muted-foreground" title={describe(p)}>
+                      {describe(p)}
+                    </span>
+                  </span>
                 </span>
               }
             >
               <Switch checked={p.enabled} onCheckedChange={(v) => void wrap(() => api.pluginsSave?.({ ...p, enabled: v }))} aria-label={`Enable ${p.name}`} />
-              <button
+              <IconBtn
                 onClick={() => void wrap(() => api.pluginsDelete?.(p.id))}
-                aria-label={`Remove ${p.name}`}
-                className="flex size-7 items-center justify-center rounded-[6px] text-faint hover:bg-accent hover:text-destructive"
+                label={`Remove ${p.name}`}
+                className="hover:text-destructive"
               >
                 <Icon name="trash" />
-              </button>
+              </IconBtn>
             </Row>
           );
         })}
 
         {adding && (
-          <div className="space-y-4 border-t border-border py-4 first:border-t-0">
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <div className="text-[14px] font-medium">New plugin</div>
+          <div className="space-y-4 border-t-[0.5px] border-border py-4 first:border-t-0">
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 md:flex-nowrap">
+              <div className="min-w-0">
+                <div className="text-[13px] font-medium">New plugin</div>
                 <div className="text-[13px] text-muted-foreground">{KINDS.find((k) => k.id === kind)!.hint}</div>
               </div>
               <Segmented value={kind} options={KINDS.map((k) => ({ id: k.id, label: k.label }))} onChange={setKind} />
@@ -182,6 +192,7 @@ export function PluginsManager() {
                 <span className="text-[12px] text-faint">Presets</span>
                 {PRESETS.map((p) => (
                   <button
+                    type="button"
                     key={p.name}
                     title={p.note}
                     onClick={() => {
@@ -189,7 +200,7 @@ export function PluginsManager() {
                       setCommand(p.command);
                       setArgs(p.args);
                     }}
-                    className="h-6 rounded-[4px] bg-layer-2 px-2 text-[12px] text-muted-foreground hover:text-foreground"
+                    className="h-6 rounded-[4px] px-2 text-[12px] text-muted-foreground shadow-[inset_0_0_0_0.5px_var(--border)] hover:bg-accent hover:text-foreground max-md:h-8 max-md:px-2.5"
                   >
                     {p.name}
                   </button>
@@ -198,24 +209,24 @@ export function PluginsManager() {
             )}
 
             <div className="grid gap-2">
-              <Field placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} />
+              <Field size="form" placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} />
               {kind === "stdio" && (
                 <>
-                  <Field placeholder="Command, e.g. npx" value={command} onChange={(e) => setCommand(e.target.value)} className="font-mono" />
-                  <Field placeholder='Arguments, e.g. -y @scope/server "C:\my folder"' value={args} onChange={(e) => setArgs(e.target.value)} className="font-mono" />
-                  <textarea
+                  <Field size="form" placeholder="Command, e.g. npx" value={command} onChange={(e) => setCommand(e.target.value)} className="font-mono" />
+                  <Field size="form" placeholder='Arguments, e.g. -y @scope/server "C:\my folder"' value={args} onChange={(e) => setArgs(e.target.value)} className="font-mono" />
+                  <TextArea
                     placeholder={"Environment (optional), one per line\nAPI_KEY=…"}
                     value={env}
                     onChange={(e) => setEnv(e.target.value)}
                     rows={2}
-                    className="resize-none rounded-[6px] bg-background px-2 py-1.5 font-mono text-[13px] shadow-[0_0_0_0.5px_var(--border),0_1px_1.5px_#0000001a] outline-none placeholder:text-faint focus:shadow-[0_0_0_1px_var(--ring)]"
+                    className="font-mono"
                   />
                 </>
               )}
-              {kind === "http" && <Field placeholder="https://example.com/mcp" value={url} onChange={(e) => setUrl(e.target.value)} className="font-mono" />}
+              {kind === "http" && <Field size="form" placeholder="https://example.com/mcp" value={url} onChange={(e) => setUrl(e.target.value)} className="font-mono" />}
               {kind === "folder" && (
                 <div className="flex gap-2">
-                  <Field readOnly value={folder} placeholder="Plugin folder" className="flex-1 font-mono" />
+                  <Field size="form" readOnly value={folder} placeholder="Plugin folder" className="flex-1 font-mono" />
                   <Btn
                     onClick={async () => {
                       const f = await api.selectFolder();
@@ -246,11 +257,11 @@ export function PluginsManager() {
           </div>
         )}
       </Card>
-      {!adding && error && <p className="-mt-6 mb-6 text-[13px] text-destructive">{error}</p>}
+      {!adding && error && <p className="-mt-4 text-[13px] text-destructive">{error}</p>}
 
-      <p className="text-[13px] leading-5 text-faint">
-        Plugins apply to new messages in Code mode. Chat mode never uses tools. When a plugin tool needs approval, an Allow once card appears in the chat.
-      </p>
+      <Note icon={<Icon name="info" size={14} className="text-faint" />}>
+        <p>Plugins apply to new messages in Code mode. Chat mode never uses tools. When a plugin tool needs approval, an Allow once card appears in the chat.</p>
+      </Note>
     </>
   );
 }
