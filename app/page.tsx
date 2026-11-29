@@ -1169,6 +1169,12 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
                 )}
 
                 {!empty && composer}
+                {!empty && mode === "code" && (
+                  // Project switcher under the composer (opencode's location row), in every Code session.
+                  <div className="mx-auto -mt-2 w-full max-w-[744px] px-3 pb-2">
+                    <ProjectPicker cwd={conv.cwd} recent={recent} onPick={setFolder} onBrowse={pickFolder} onNone={() => setFolder(null)} />
+                  </div>
+                )}
               </div>
 
               {(mode === "code" || panelRequest) && panel && !empty && (
