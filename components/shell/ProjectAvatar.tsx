@@ -16,10 +16,10 @@ export function folderName(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 }
 
-/** opencode-style 16px project tile with the project's initial; gray unless a colour is chosen, as in opencode. */
+/** opencode-style 16px project tile with the project's initial; a stable colour per project name. */
 export function ProjectAvatar({ name, variant, className }: { name: string; variant?: AvatarVariant; className?: string }) {
   return (
-    <span className={cn("project-avatar", className)} data-variant={variant ?? "gray"} aria-hidden>
+    <span className={cn("project-avatar", className)} data-variant={variant ?? avatarVariant(name)} aria-hidden>
       {Array.from(name)[0] ?? "?"}
     </span>
   );
