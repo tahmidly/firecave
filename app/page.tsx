@@ -359,17 +359,36 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
 
   /** The chat's scroll box, and where each session was scrolled to (switching tabs comes back to the same place). */
   const mainRef = useRef<HTMLElement>(null);
-  const scrollMem = useRef(new Map<string, number>());
+  // Remembered on this device across restarts ("localclaw.scroll": session id -> scrollTop, newest 200 kept).
+  const scrollMem = useRef<Map<string, number> | null>(null);
+  if (!scrollMem.current) {
+    try {
+      scrollMem.current = new Map(Object.entries(JSON.parse(loadPref("localclaw.scroll") ?? "{}") as Record<string, number>));
+    } catch {
+      scrollMem.current = new Map();
+    }
+  }
+  const saveScroll = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const rememberScroll = (id: string, top: number) => {
+    const m = scrollMem.current!;
+    m.delete(id);
+    m.set(id, Math.round(top));
+    while (m.size > 200) m.delete(m.keys().next().value as string);
+    if (saveScroll.current) clearTimeout(saveScroll.current);
+    saveScroll.current = setTimeout(() => savePref("localclaw.scroll", JSON.stringify(Object.fromEntries(m))), 400);
+  };
   const shownConv = useRef<string | null>(null);
   const viewKey = `${activeId}|${subView ?? ""}|${home ? 1 : 0}|${showProjects ? 1 : 0}|${showTasks ? 1 : 0}|${showSettings ?? ""}`;
-  // Opening a session: back to where you left it (first visit: the latest message).
+  // Opening a session (also right after launch, or when the chat box comes back after Home / Settings): back to where
+  // you left it; never seen before: the latest message. Checked after every render, done once per shown chat box.
   useLayoutEffect(() => {
     const el = mainRef.current;
-    if (!el || !activeId) return;
+    if (!el || !activeId || !conv?.messages.length || el.dataset.restored === activeId) return;
     shownConv.current = activeId;
-    const saved = scrollMem.current.get(activeId);
+    el.dataset.restored = activeId;
+    const saved = scrollMem.current!.get(activeId);
     el.scrollTop = saved ?? el.scrollHeight;
-  }, [viewKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  });
   // New output follows along only while you are at the bottom; reading further up is left alone.
   useEffect(() => {
     const el = mainRef.current;
@@ -1803,7 +1822,8 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
                 <main
                   ref={mainRef}
                   onScroll={(e) => {
-                    if (activeId) scrollMem.current.set(activeId, e.currentTarget.scrollTop);
+                    // Only once this session's position was restored (the reset to 0 while switching is not a choice).
+                    if (activeId && e.currentTarget.dataset.restored === activeId) rememberScroll(activeId, e.currentTarget.scrollTop);
                   }}
                   className="min-h-0 flex-1 overflow-y-auto"
                 >
