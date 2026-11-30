@@ -68,9 +68,9 @@ export async function startRun(opts: RunOptions, emit: (m: RunMessage) => void):
   const r = await resolveClaude();
   if (!r) return { ok: false, error: "Claude Code CLI not found" };
 
-  const args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", opts.permissionMode ?? "auto"];
-  // With images the prompt goes in as one stream-json user message (text + image blocks) instead of plain text.
-  if (opts.images?.length) args.push("--input-format", "stream-json");
+  // Live session: stream-json input keeps the CLI open between messages (like the Agent SDK / Orca), so messages sent
+  // while Claude is busy are queued by Claude itself and background agents can report back into the same session.
+  const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", opts.permissionMode ?? "auto"];
   if (opts.mode === "chat") {
     args.push("--tools", "", "--strict-mcp-config", "--disable-slash-commands");
   } else {
@@ -86,7 +86,156 @@ export async function startRun(opts: RunOptions, emit: (m: RunMessage) => void):
   if (opts.model) args.push("--model", opts.model);
   if (opts.sessionId) args.push("--resume", opts.sessionId);
 
-  return launch(opts, emit, r.file, args, r.shell, process.env, (e) => [e as ClaudeEvent]);
+  return liveRun(opts, emit, r.file, args, r.shell);
+}
+
+/* ------------------------------------------------------------------------------------------------------------------ */
+/* Live Claude sessions: one open CLI process per conversation                                                         */
+/* ------------------------------------------------------------------------------------------------------------------ */
+
+interface Live {
+  child: ChildProcess;
+  /** What the process was started with: a different model / effort / permissions / approved tools needs a new one. */
+  key: string;
+  /** Firecave runs waiting on this process, in order: the first gets the events until its `result`. */
+  queue: string[];
+  convId: string;
+  cancelled: boolean;
+  idle?: NodeJS.Timeout;
+  bgCount: number;
+}
+
+const live = new Map<string, Live>();
+/** A live session with nothing to do closes after this long (it reopens with --resume on the next message). */
+const IDLE_MS = 20 * 60_000;
+
+function userLine(opts: RunOptions): string {
+  const content: unknown[] = [{ type: "text", text: opts.prompt }];
+  for (const im of opts.images ?? []) content.push({ type: "image", source: { type: "base64", media_type: im.mediaType, data: im.data } });
+  return JSON.stringify({ type: "user", message: { role: "user", content } }) + "\n";
+}
+
+function liveKey(opts: RunOptions, args: string[]): string {
+  // --resume differs between the first and later messages of the same session; it does not need a new process.
+  return JSON.stringify([opts.cwd ?? "", args.filter((a, i) => a !== "--resume" && args[i - 1] !== "--resume")]);
+}
+
+function liveRun(opts: RunOptions, emit: (m: RunMessage) => void, file: string, args: string[], shell: boolean): { ok: boolean; error?: string } {
+  const convId = opts.convId;
+  const key = liveKey(opts, args);
+  let s = convId ? live.get(convId) : undefined;
+  // Same settings: the message goes into the open session (queued by Claude if it is busy).
+  if (s && s.key === key && !s.child.killed && s.child.exitCode === null) {
+    if (s.idle) clearTimeout(s.idle);
+    s.queue.push(opts.runId);
+    runs.set(opts.runId, { child: s.child, cancelled: false });
+    s.child.stdin?.write(userLine(opts));
+    return { ok: true };
+  }
+  // Different settings (model, effort, approvals…) with nothing in flight: close the old process, start a new one.
+  if (s) {
+    if (s.queue.length) {
+      // Busy: keep the open session and send it there; the new settings apply from the next idle message.
+      if (s.idle) clearTimeout(s.idle);
+      s.queue.push(opts.runId);
+      runs.set(opts.runId, { child: s.child, cancelled: false });
+      s.child.stdin?.write(userLine(opts));
+      return { ok: true };
+    }
+    closeLive(s);
+  }
+
+  const child = spawn(file, args, { cwd: opts.cwd || undefined, shell, env: process.env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+  const entry: Live = { child, key, queue: [opts.runId], convId: convId ?? opts.runId, cancelled: false, bgCount: 0 };
+  if (convId) live.set(convId, entry);
+  runs.set(opts.runId, { child, cancelled: false });
+  child.stdin.write(userLine(opts));
+
+  /** The run events belong to: the oldest waiting message, or a background turn Claude started on its own. */
+  const current = (): string => {
+    if (entry.queue.length) return entry.queue[0];
+    // Claude continued by itself (a background agent finished): a new reply in the chat.
+    const bg = `bg:${entry.convId}:${Date.now().toString(36)}${++entry.bgCount}`;
+    entry.queue.push(bg);
+    emit({ runId: bg, kind: "turn", convId: entry.convId });
+    return bg;
+  };
+
+  let buf = "";
+  child.stdout.setEncoding("utf8");
+  child.stdout.on("data", (chunk: string) => {
+    buf += chunk;
+    let i: number;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, i).trim();
+      buf = buf.slice(i + 1);
+      if (!line) continue;
+      let event: ClaudeEvent;
+      try {
+        event = JSON.parse(line) as ClaudeEvent;
+      } catch {
+        emit({ runId: entry.queue[0] ?? opts.runId, kind: "stderr", text: line });
+        continue;
+      }
+      // Between replies the CLI can still print status lines (rate limits, system notes). Only real content — Claude
+      // writing, a tool step or a background agent's report — starts a turn of its own; the rest is dropped there.
+      if (!entry.queue.length && !["stream_event", "assistant", "user"].includes(String(event.type))) {
+        if (event.type === "rate_limit_event") emit({ runId: opts.runId, kind: "event", event });
+        continue;
+      }
+      const runId = current();
+      emit({ runId, kind: "event", event });
+      // A reply ends at its result; the process stays open for the next message.
+      if (event.type === "result") {
+        entry.queue.shift();
+        runs.delete(runId);
+        emit({ runId, kind: "exit", code: event.is_error ? 1 : 0, cancelled: false });
+        if (!entry.queue.length) {
+          if (entry.idle) clearTimeout(entry.idle);
+          entry.idle = setTimeout(() => !entry.queue.length && closeLive(entry), IDLE_MS);
+        }
+      }
+    }
+  });
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (t: string) => emit({ runId: entry.queue[0] ?? opts.runId, kind: "stderr", text: t }));
+  child.on("error", (e) => emit({ runId: entry.queue[0] ?? opts.runId, kind: "stderr", text: e.message }));
+  child.on("close", (code) => {
+    if (entry.idle) clearTimeout(entry.idle);
+    if (live.get(entry.convId) === entry) live.delete(entry.convId);
+    // Anything still waiting ends here (stopped, crashed or closed).
+    for (const runId of entry.queue.splice(0)) {
+      runs.delete(runId);
+      emit({ runId, kind: "exit", code, cancelled: entry.cancelled });
+    }
+  });
+  return { ok: true };
+}
+
+/** Close a live session: end its input so the CLI finishes and exits (it is reopened with --resume later). */
+function closeLive(s: Live): void {
+  if (s.idle) clearTimeout(s.idle);
+  if (live.get(s.convId) === s) live.delete(s.convId);
+  try {
+    s.child.stdin?.end();
+  } catch {
+    /* already closed */
+  }
+}
+
+function killTree(child: ChildProcess): void {
+  if (process.platform === "win32" && child.pid) spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true });
+  else child.kill("SIGTERM");
+}
+
+/** Stop a conversation's live session (Stop button): the reply in progress, queued messages and its background agents. */
+export function stopLive(convId: string): boolean {
+  const s = live.get(convId);
+  if (!s) return false;
+  s.cancelled = true;
+  live.delete(convId);
+  killTree(s.child);
+  return true;
 }
 
 /** Spawn a CLI, feed the prompt on stdin and stream its JSON lines (translated to Claude-shaped events) to the UI. */
@@ -212,6 +361,8 @@ export async function contextUsage(opts: Pick<RunOptions, "sessionId" | "cwd" | 
 
 export function cancelRun(runId: string): void {
   if (cancelApiRun(runId)) return;
+  // A run in a live Claude session: Stop ends that session (the reply, queued messages and its background agents).
+  for (const s of live.values()) if (s.queue.includes(runId)) return void stopLive(s.convId);
   const e = runs.get(runId);
   if (!e) return;
   e.cancelled = true;
@@ -224,6 +375,7 @@ export function cancelRun(runId: string): void {
 }
 
 export function cancelAll(): void {
+  for (const s of [...live.values()]) stopLive(s.convId);
   for (const id of [...runs.keys()]) cancelRun(id);
 }
 

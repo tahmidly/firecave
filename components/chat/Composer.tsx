@@ -404,7 +404,7 @@ export function Composer(p: Props) {
         className="oc-composer group/composer relative w-full overflow-clip rounded-xl bg-background shadow-raised dark:bg-layer-1"
         onSubmit={(e) => {
           e.preventDefault();
-          if (canSend && !p.running) p.onSend();
+          if (canSend) p.onSend();
         }}
         onMouseDown={(e) => {
           // Clicking the composer's empty space puts the caret in the editor, as opencode does.
@@ -487,7 +487,7 @@ export function Composer(p: Props) {
             // On touch devices Enter is a newline (the soft keyboard has no Shift+Enter); send with the button.
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !touch) {
               e.preventDefault();
-              if (canSend && !p.running) p.onSend();
+              if (canSend) p.onSend();
             }
           }}
           rows={1}
@@ -555,11 +555,11 @@ export function Composer(p: Props) {
                       <span
                         aria-hidden
                         className={cn(
-                          "ms-0.5 inline-flex h-3.5 w-[22px] shrink-0 items-center rounded-[3px] p-0.5 transition-colors",
+                          "ms-1 inline-flex h-4 w-6 shrink-0 items-center rounded-[4px] p-0.5 transition-colors",
                           on ? "bg-primary shadow-[var(--elev-switch-on)]" : "bg-layer-4 shadow-[var(--elev-switch-off)]",
                         )}
                       >
-                        <span className={cn("block size-2.5 rounded-[2px] bg-white shadow-[0_0.5px_0.5px_#00000066] transition-transform", on ? "translate-x-2" : "translate-x-0")} />
+                        <span className={cn("block size-3 rounded-[2px] bg-white shadow-[0_0.5px_0.5px_#00000066] transition-transform", on ? "translate-x-2" : "translate-x-0")} />
                       </span>
                     </TooltipTrigger>
                   </TipChip>
@@ -593,7 +593,7 @@ export function Composer(p: Props) {
             />
             {p.extra}
             {p.limit && <LimitReadout limit={p.limit} className="me-1" />}
-            {p.running ? (
+            {p.running && !canSend ? (
               <TipChip tip="Stop">
                 <TooltipTrigger
                   render={<button type="button" className="btn-submit flex size-7 items-center justify-center rounded-md p-[6px] outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2" onClick={p.onStop} aria-label="Stop" />}
@@ -674,7 +674,7 @@ function MobileComposer({
         className="oc-composer relative w-full overflow-clip rounded-2xl bg-background shadow-raised dark:bg-layer-1"
         onSubmit={(e) => {
           e.preventDefault();
-          if (canSend && !p.running) p.onSend();
+          if (canSend) p.onSend();
         }}
       >
         <textarea
@@ -685,7 +685,7 @@ function MobileComposer({
             // A hardware keyboard on a narrow window keeps Enter-to-send; soft keyboards get a newline.
             if (!touch && e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
-              if (canSend && !p.running) p.onSend();
+              if (canSend) p.onSend();
             }
           }}
           rows={1}
@@ -723,7 +723,7 @@ function MobileComposer({
           <div className="ms-auto flex shrink-0 items-center gap-1">
             {p.extra}
             {p.limit && <LimitReadout limit={p.limit} />}
-            {p.running ? (
+            {p.running && !canSend ? (
               <button
                 type="button"
                 onClick={p.onStop}

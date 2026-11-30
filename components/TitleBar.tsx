@@ -133,7 +133,8 @@ export function TitleBar(p: Props) {
             const active = c.id === p.activeId;
             const busy = p.busyIds.includes(c.id);
             const project = c.cwd ? folderName(c.cwd) : "";
-            const title = c.messages.length === 0 && !c.agent ? "New session" : c.title;
+            // Subagent tabs ("sub:…") and agent sessions keep their own name even without messages.
+            const title = c.messages.length === 0 && !c.agent && !c.id.startsWith("sub:") ? "New session" : c.title;
             const others = p.tabs.filter((t) => t.id !== c.id).map((t) => t.id);
             const after = p.tabs.slice(i + 1).map((t) => t.id);
             return (

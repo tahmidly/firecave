@@ -151,7 +151,9 @@ export type ClaudeEvent = Record<string, unknown> & { type: string };
 export type RunMessage =
   | { runId: string; kind: "event"; event: ClaudeEvent }
   | { runId: string; kind: "stderr"; text: string }
-  | { runId: string; kind: "exit"; code: number | null; cancelled: boolean };
+  | { runId: string; kind: "exit"; code: number | null; cancelled: boolean }
+  /** A live Claude session started a reply on its own (a background agent reported back): a new turn in that chat. */
+  | { runId: string; kind: "turn"; convId: string };
 
 export interface ToolCall {
   id: string;
@@ -164,6 +166,8 @@ export interface ToolCall {
   /** Subagent (Agent / Task tool): the tool calls it made and the text it wrote, from events tagged with this call as parent */
   steps?: ToolCall[];
   subText?: string;
+  /** A background subagent's own report, from Claude Code's <task-notification> when it finishes. */
+  bg?: { status: string; result?: string };
 }
 
 export interface ChatMessage {
@@ -175,6 +179,12 @@ export interface ChatMessage {
   images?: string[];
   /** A ticket the message was about (Tasks → Start session): shown as a tag; its full text went to the agent. */
   issue?: IssueTag;
+  /** Claude's thinking text for this reply (from the stream's thinking blocks) and how long it thought, in ms. */
+  thinking?: string;
+  thinkingMs?: number;
+  /** When the reply started streaming and when it finished (for "Worked for 24s"). */
+  startedAt?: number;
+  endedAt?: number;
 }
 
 /** A tracker ticket shown as a tag in the composer and the message. */

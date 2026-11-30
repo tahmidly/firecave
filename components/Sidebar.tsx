@@ -25,10 +25,11 @@ import { IconButton } from "@/components/shell/IconButton";
 import { ProjectAvatar, folderName } from "@/components/shell/ProjectAvatar";
 import { cn } from "@/lib/utils";
 import { Fragment } from "react";
+import { workerState } from "@/components/SubagentView";
 
 /** Subagents Claude started in a session (Claude Code's Task / Agent tool calls). */
-function subagentsOf(c: Conversation): { id: string; title: string; kind?: string; state: "running" | "done" | "error" }[] {
-  const out: { id: string; title: string; kind?: string; state: "running" | "done" | "error" }[] = [];
+function subagentsOf(c: Conversation): { id: string; title: string; kind?: string; state: "running" | "done" | "error"; background: boolean }[] {
+  const out: { id: string; title: string; kind?: string; state: "running" | "done" | "error"; background: boolean }[] = [];
   for (const m of c.messages)
     for (const t of m.tools) {
       if (t.name !== "Task" && t.name !== "Agent") continue;
@@ -39,7 +40,8 @@ function subagentsOf(c: Conversation): { id: string; title: string; kind?: strin
         /* partial input while streaming */
       }
       const title = (inp.description || inp.prompt || "Subagent").trim().split(/\r?\n/)[0].slice(0, 80);
-      out.push({ id: t.id, title, kind: inp.subagent_type, state: t.isError ? "error" : t.result !== undefined ? "done" : "running" });
+      const w = workerState(t);
+      out.push({ id: t.id, title, kind: inp.subagent_type, state: w.state === "stopped" ? "error" : w.state, background: w.background });
     }
   return out;
 }
@@ -75,6 +77,12 @@ interface Props {
   onStar?: (id: string, starred: boolean) => void;
   /** Open a subagent in its own tab. */
   onOpenSubagent?: (convId: string, toolId: string) => void;
+  /** The subagent tab on screen ("sub:<session>:<tool>"): its row is highlighted. */
+  activeSubId?: string | null;
+  /** Workers removed from the list ("<session>:<tool>"). */
+  dismissedSubs?: string[];
+  onDismissSub?: (convId: string, toolId: string) => void;
+  onStopSub?: (convId: string, toolId: string) => void;
   /** Start a new session in a folder (the "+" on a project or checkout row). */
   onNewInFolder?: (dir: string) => void;
   /** Git details per session folder (cwd): groups checkouts under their project and labels them with the branch. */
@@ -193,6 +201,10 @@ export function Sidebar({
   onStar,
   onNewInFolder,
   onOpenSubagent,
+  activeSubId,
+  dismissedSubs,
+  onDismissSub,
+  onStopSub,
   gitInfo = {},
   onAddProject,
   onRevealProject,
@@ -525,7 +537,8 @@ export function Sidebar({
     const running = busyIds.includes(c.id);
     const project = c.cwd ? folderName(c.cwd) : null;
     // Subagents are listed under the session that is open or still working.
-    const allSubs = active || running ? subagentsOf(c) : [];
+    const every = subagentsOf(c).filter((a) => !dismissedSubs?.includes(`${c.id}:${a.id}`));
+    const allSubs = active || running ? every : every.filter((a) => a.background && a.state === "running");
     // Subagent rows can be hidden per session (the chevron on the row); a running one still shows its spinner on the row.
     const subsHidden = collapsed.has(`subs:${c.id}`);
     const subs = subsHidden ? [] : allSubs;
@@ -642,7 +655,28 @@ export function Sidebar({
       </ContextMenu>
       {subs.map((a) => {
         const state = a.state === "running" && !running ? "done" : a.state; // the run ended without a result line
+        const workerMenu = (
+          <>
+            <DropdownMenuItem className={itemCls} onClick={() => (onOpenSubagent ? onOpenSubagent(c.id, a.id) : onSelect(c.id))}>
+              <Icon name="task" /> Open
+            </DropdownMenuItem>
+            {onStopSub && a.background && state === "running" && (
+              <DropdownMenuItem className={itemCls} onClick={() => onStopSub(c.id, a.id)}>
+                <Icon name="stop" /> Stop agent
+              </DropdownMenuItem>
+            )}
+            {onDismissSub && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem className={itemCls} onClick={() => onDismissSub(c.id, a.id)}>
+                  <Icon name="close" /> Remove from list
+                </DropdownMenuItem>
+              </>
+            )}
+          </>
+        );
         return (
+          <ContextMenu key={a.id} menu={workerMenu}>
           <div
             key={a.id}
             role="button"
@@ -655,8 +689,11 @@ export function Sidebar({
               setTimeout(() => window.dispatchEvent(new CustomEvent("firecave:focus-tool", { detail: a.id })), 120);
             }}
             title={a.kind ? `${a.title} · ${a.kind}` : a.title}
+            data-state={activeSubId === `sub:${c.id}:${a.id}` ? "pressed" : undefined}
+            aria-current={activeSubId === `sub:${c.id}:${a.id}` ? "page" : undefined}
             className={cn(
               "oc-row flex w-full shrink-0 cursor-default items-center gap-2 rounded-[6px] pe-2 text-faint hover:text-muted-foreground",
+              activeSubId === `sub:${c.id}:${a.id}` && "text-foreground",
               mobile ? "h-9 text-[13px]" : "h-6 text-[12px]",
               indent ? "ps-6" : "ps-7",
             )}
@@ -675,6 +712,7 @@ export function Sidebar({
             </span>
             {a.kind && a.kind !== "general-purpose" && <span className="max-w-[35%] shrink-0 truncate text-[11px] text-faint">{a.kind}</span>}
           </div>
+          </ContextMenu>
         );
       })}
       </Fragment>

@@ -373,6 +373,11 @@ const broadcast = (m: RunMessage) => {
   win?.webContents.send("claude:message", m);
   remote.broadcast(m);
   if (m.kind === "exit" && busyRuns.delete(m.runId)) broadcastSync({ kind: "busy", convIds: busyIds() });
+  // A background turn makes its chat busy until its result.
+  if (m.kind === "turn") {
+    busyRuns.set(m.runId, m.convId);
+    broadcastSync({ kind: "busy", convIds: busyIds() });
+  }
 };
 
 

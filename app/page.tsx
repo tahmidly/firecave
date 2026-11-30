@@ -5,7 +5,7 @@ import { getApi, getToken, isRemote, verifyToken } from "@/lib/transport";
 import { RemoteLogin } from "@/components/RemoteLogin";
 import { startCloudSync } from "@/lib/cloud";
 import { onCloudApplied } from "@/lib/cloud-events";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "@/components/Icon";
 import type { AgentInfo, AppMode, ClaudeStatus, Effort, GitInfo, PromptImage, ProviderId, ProviderStatus, RunMessage, Settings, TrackerIssue } from "@/shared/types";
 
@@ -28,7 +28,7 @@ import { TasksPage, issuePrompt } from "@/components/TasksPage";
 import { NewWorkspaceDialog } from "@/components/NewWorkspaceDialog";
 import { ProjectsPage, type ProjectSummary } from "@/components/ProjectsPage";
 import { HomePage, exportSession } from "@/components/HomePage";
-import { SubagentView, subagentInfo } from "@/components/SubagentView";
+import { SubagentView, subagentInfo, workerState } from "@/components/SubagentView";
 
 /** Subagent tabs: "sub:<session id>:<Agent/Task tool call id>". */
 const subId = (convId: string, toolId: string) => `sub:${convId}:${toolId}`;
@@ -150,6 +150,20 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   const [confirmDelete, setConfirmDelete] = useState(false);
   /** Project folder waiting for "Remove project" confirmation. */
   const [removingProject, setRemovingProject] = useState<string | null>(null);
+  /** Workers removed from the sidebar ("<session>:<tool>"), remembered on this device. */
+  const [dismissedSubs, setDismissedSubs] = useState<string[]>(() => {
+    try {
+      return JSON.parse(loadPref("localclaw.dismissedSubs") ?? "[]") as string[];
+    } catch {
+      return [];
+    }
+  });
+  const dismissSub = (convId: string, toolId: string) =>
+    setDismissedSubs((d) => {
+      const next = [...new Set([...d, `${convId}:${toolId}`])].slice(-500);
+      savePref("localclaw.dismissedSubs", JSON.stringify(next));
+      return next;
+    });
   /** Subagents toggle under the composer ("auto" = on, "off"), remembered between launches. */
   const [subagents, setSubagentsRaw] = useState(() => (loadPref("localclaw.subagents") === "off" || !loadPref("localclaw.subagents") ? "off" : "auto"));
   const setSubagents = (v: string) => {
@@ -244,10 +258,16 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   }, [mobile]);
   /** runId -> convId for every run started here, so streamed output lands in the right session. */
   const runsRef = useRef(new Map<string, string>());
+  /** runId -> the assistant message it streams into (a queued message must not write into the reply in progress). */
+  const msgOf = useRef(new Map<string, string>());
+  /** Per session, its unfinished runs in order: the first is answering, the rest are queued in the live session. */
+  const [runQueue, setRunQueue] = useState<Record<string, string[]>>({});
   const endRun = (runId: string) => {
     const convId = runsRef.current.get(runId);
     runsRef.current.delete(runId);
+    msgOf.current.delete(runId);
     if (!convId) return;
+    setRunQueue((q) => ({ ...q, [convId]: (q[convId] ?? []).filter((x) => x !== runId) }));
     if (ownedRef.current === convId) ownedRef.current = null;
     setRuns((r) => {
       if (r[convId] !== runId) return r;
@@ -327,16 +347,35 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
     api?.providersStatus?.().then(setProviders).catch(() => {});
   }, [api]);
 
+  /** The chat's scroll box, and where each session was scrolled to (switching tabs comes back to the same place). */
+  const mainRef = useRef<HTMLElement>(null);
+  const scrollMem = useRef(new Map<string, number>());
+  const shownConv = useRef<string | null>(null);
+  const viewKey = `${activeId}|${subView ?? ""}|${home ? 1 : 0}|${showProjects ? 1 : 0}|${showTasks ? 1 : 0}|${showSettings ?? ""}`;
+  // Opening a session: back to where you left it (first visit: the latest message).
+  useLayoutEffect(() => {
+    const el = mainRef.current;
+    if (!el || !activeId) return;
+    shownConv.current = activeId;
+    const saved = scrollMem.current.get(activeId);
+    el.scrollTop = saved ?? el.scrollHeight;
+  }, [viewKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // New output follows along only while you are at the bottom; reading further up is left alone.
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [conv?.messages]);
+    const el = mainRef.current;
+    if (!el || shownConv.current !== activeId) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 160;
+    if (nearBottom) endRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [conv?.messages]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const patchAssistant = useCallback(
-    (convId: string, fn: (m: ChatMessage) => ChatMessage) => {
+    (convId: string, fn: (m: ChatMessage) => ChatMessage, msgId?: string) => {
       update(convId, (c) => {
-        const last = c.messages[c.messages.length - 1];
-        if (!last || last.role !== "assistant") return c;
-        return { ...c, messages: [...c.messages.slice(0, -1), fn(last)] };
+        const at = msgId ? c.messages.findIndex((m) => m.id === msgId) : -1;
+        const i = at >= 0 ? at : c.messages.length - 1;
+        const target = c.messages[i];
+        if (!target || target.role !== "assistant") return c;
+        return { ...c, messages: [...c.messages.slice(0, i), fn(target), ...c.messages.slice(i + 1)] };
       });
     },
     [update],
@@ -371,21 +410,55 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
     [api, update],
   );
 
+  /** Per session: when the current thinking block started (closed by content_block_stop). */
+  const thinkingSince = useRef(new Map<string, number>());
+
   const handle = useCallback(
     (msg: RunMessage) => {
+      // A live session started a reply on its own (a background agent reported back): a new reply in that chat.
+      if (msg.kind === "turn") {
+        const mid = uid();
+        runsRef.current.set(msg.runId, msg.convId);
+        msgOf.current.set(msg.runId, mid);
+        setRuns((r) => ({ ...r, [msg.convId]: msg.runId }));
+        setRunQueue((q) => ({ ...q, [msg.convId]: [...(q[msg.convId] ?? []), msg.runId] }));
+        update(msg.convId, (c) => ({ ...c, messages: [...c.messages, { id: mid, role: "assistant", text: "", tools: [], startedAt: Date.now() }] }));
+        return;
+      }
       const id = runsRef.current.get(msg.runId);
       if (!id) return;
+      const mid = msgOf.current.get(msg.runId);
+      const pa = (fn: (m: ChatMessage) => ChatMessage) => patchAssistant(id, fn, mid);
       if (msg.kind === "stderr") {
         setLog((l) => [...l, msg.text.trim()]);
         return;
       }
       if (msg.kind === "exit") {
-        endRun(msg.runId);
-        if (msg.cancelled) patchAssistant(id, (m) => ({ ...m, text: m.text + "\n\n*(stopped)*" }));
+        thinkingSince.current.delete(id);
+        pa((m) => (m.endedAt ? m : { ...m, endedAt: Date.now(), thinking: m.thinking?.trim() || undefined }));
+        if (msg.cancelled) pa((m) => ({ ...m, text: m.text + "\n\n*(stopped)*" }));
         else if (msg.code) setLog((l) => [...l, `claude exited with code ${msg.code}`]);
+        endRun(msg.runId);
         return;
       }
       const ev = msg.event;
+      if ((ev.type === "user" || ev.type === "system") && JSON.stringify(ev).includes("<task-notification>")) {
+        const raw = JSON.stringify(ev);
+        const unescape = (x: string) => {
+          try {
+            return JSON.parse(`"${x}"`) as string;
+          } catch {
+            return x;
+          }
+        };
+        for (const block of raw.split("<task-notification>").slice(1)) {
+          const toolId = /<tool-use-id>([^<]+)<\/tool-use-id>/.exec(block)?.[1];
+          if (!toolId) continue;
+          const status = /<status>([^<]+)<\/status>/.exec(block)?.[1] ?? "completed";
+          const result = /<result>([\s\S]*?)<\/result>/.exec(block)?.[1];
+          patchTool(id, toolId, (t) => ({ ...t, bg: { status, result: result !== undefined ? unescape(result).trim() : undefined } }));
+        }
+      }
       if (ev.type === "rate_limit_event") {
         const info = ev.rate_limit_info as { status?: string; unifiedWindows?: Record<string, { utilization?: number; resetsAt?: number; status?: string }> } | undefined;
         const w = info?.unifiedWindows;
@@ -433,21 +506,34 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
         const overridable = ev.decision_reason_type !== "safetyCheck";
         patchTool(id, ev.tool_use_id, (t) => ({ ...t, denied: { reason, overridable, state: "pending" } }));
       } else if (ev.type === "stream_event") {
-        const e = ev.event as { type?: string; delta?: { type?: string; text?: string }; content_block?: { type?: string } };
+        const e = ev.event as { type?: string; delta?: { type?: string; text?: string; thinking?: string }; content_block?: { type?: string } };
+        // Timing for "Working for 24s": the reply starts with its first streamed event.
+        pa((m) => (m.startedAt ? m : { ...m, startedAt: Date.now() }));
+        // Thinking blocks: their text goes in a fold ("Thought for 21s"), timed from block start to stop.
+        if (e?.type === "content_block_start" && e.content_block?.type === "thinking") thinkingSince.current.set(id, Date.now());
+        if (e?.type === "content_block_delta" && e.delta?.type === "thinking_delta" && e.delta.thinking) {
+          const t = e.delta.thinking;
+          pa((m) => ({ ...m, thinking: (m.thinking ?? "") + t }));
+        }
+        if (e?.type === "content_block_stop" && thinkingSince.current.has(id)) {
+          const ms = Date.now() - (thinkingSince.current.get(id) ?? Date.now());
+          thinkingSince.current.delete(id);
+          pa((m) => ({ ...m, thinkingMs: (m.thinkingMs ?? 0) + ms, thinking: m.thinking ? m.thinking + "\n\n" : m.thinking }));
+        }
         if (e?.type === "content_block_start" && e.content_block?.type === "text") {
           // a new text block after a tool call: keep it from running into the previous sentence
-          patchAssistant(id, (m) => (m.text && !/\s$/.test(m.text) ? { ...m, text: m.text + "\n\n" } : m));
+          pa((m) => (m.text && !/\s$/.test(m.text) ? { ...m, text: m.text + "\n\n" } : m));
         }
         if (e?.type === "content_block_delta" && e.delta?.type === "text_delta" && e.delta.text) {
           const t = e.delta.text;
-          patchAssistant(id, (m) => ({ ...m, text: m.text + t }));
+          pa((m) => ({ ...m, text: m.text + t }));
         }
       } else if (ev.type === "assistant") {
         const content = (ev.message as { content?: Array<Record<string, unknown>> })?.content ?? [];
         for (const c of content) {
           if (c.type === "tool_use") {
             const call: ToolCall = { id: String(c.id), name: String(c.name), input: JSON.stringify(c.input) };
-            patchAssistant(id, (m) => (m.tools.some((t) => t.id === call.id) ? m : { ...m, tools: [...m.tools, call] }));
+            pa((m) => (m.tools.some((t) => t.id === call.id) ? m : { ...m, tools: [...m.tools, call] }));
           }
         }
       } else if (ev.type === "user") {
@@ -466,7 +552,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
           const sid = ev.session_id;
           update(id, (c) => ({ ...c, sessionId: sid }));
         }
-        if (ev.is_error && typeof ev.result === "string") patchAssistant(id, (m) => ({ ...m, text: m.text || `Error: ${ev.result}` }));
+        if (ev.is_error && typeof ev.result === "string") pa((m) => ({ ...m, text: m.text || `Error: ${ev.result}` }));
         // Fast mode was asked for but the CLI turned it off: say why next to the toggle.
         if (typeof ev.fast_mode_state === "string") {
           const why = typeof ev.fast_mode_disabled_reason === "string" ? ev.fast_mode_disabled_reason : "";
@@ -582,10 +668,12 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
     });
   }, [api]);
 
-  async function run(c: Conversation, prompt: string, sessionId: string | undefined, allowedTools?: string[], images?: PromptImage[]) {
+  async function run(c: Conversation, prompt: string, sessionId: string | undefined, allowedTools?: string[], images?: PromptImage[], assistantId?: string) {
     if (!api) return;
     const id = uid();
     runsRef.current.set(id, c.id);
+    if (assistantId) msgOf.current.set(id, assistantId);
+    setRunQueue((q) => ({ ...q, [c.id]: [...(q[c.id] ?? []), id] }));
     ownedRef.current = c.id;
     setRuns((r) => ({ ...r, [c.id]: id }));
     const res = await api.startRun({
@@ -622,7 +710,10 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
     const typed = input.trim();
     const pics = images;
     const ticket = issueAttach;
-    if ((!typed && !pics.length && !ticket) || runId || !conv || busyHere) return;
+    if ((!typed && !pics.length && !ticket) || !conv || (busyHere && !runId)) return;
+    // Queue only into a live Claude session; other providers answer one message at a time.
+    if (runId && (conv.provider ?? "claude") !== "claude") return;
+    const aid = uid();
     // Images go to Claude as "Image #1", "Image #2"…, the same numbers the thumbnails showed.
     // A ticket goes in full (link, status, description…); what you typed follows as extra instructions.
     const base = typed || (pics.length ? (pics.length === 1 ? "See the attached image." : "See the attached images.") : "");
@@ -645,10 +736,10 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
           images: pics.length ? pics.map((x) => x.preview) : undefined,
           issue: ticket ? { tracker: ticket.tracker, key: ticket.key, title: ticket.title, url: ticket.url } : undefined,
         },
-        { id: uid(), role: "assistant", text: "", tools: [] },
+        { id: aid, role: "assistant", text: "", tools: [] },
       ],
     }));
-    void run(conv, withSubagents(prompt), conv.sessionId, undefined, pics.map((x) => ({ mediaType: x.mediaType, data: x.data })));
+    void run(conv, withSubagents(prompt), conv.sessionId, undefined, pics.map((x) => ({ mediaType: x.mediaType, data: x.data })), aid);
   }
 
   /** Read pasted / dropped / picked images: the full image for Claude and a small JPEG preview for the chat. */
@@ -692,6 +783,40 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
     }
     if (added.length) setImages((cur) => [...cur, ...added].slice(0, 8));
     return added.length;
+  }
+
+  /** Send a message in a session (queued into its live Claude session if it is busy). */
+  function sendIn(c: Conversation, shown: string, prompt: string) {
+    if (busyIds.includes(c.id) && !runs[c.id]) return; // another device is working in it
+    const aid = uid();
+    update(c.id, (x) => ({
+      ...x,
+      messages: [...x.messages, { id: uid(), role: "user", text: shown, tools: [] }, { id: aid, role: "assistant", text: "", tools: [] }],
+    }));
+    void run(c, prompt, c.sessionId, undefined, undefined, aid);
+  }
+
+  /** Message a background worker: the main session forwards it with SendMessage. */
+  function messageWorker(convId: string, toolId: string, text: string) {
+    const c = list.find((x) => x.id === convId);
+    const t = findTool(c, toolId);
+    if (!c || !t) return;
+    const w = workerState(t);
+    const { title } = subagentInfo(t);
+    if (!w.agentId) return;
+    sendIn(c, `→ ${title}: ${text}`, `Forward this message to the background agent "${title}" (agent id ${w.agentId}) with SendMessage, exactly as written, then reply in one short line:\n\n${text}`);
+  }
+
+  /** Stop a background worker: the main session stops it with TaskStop. */
+  function stopWorker(convId: string, toolId: string) {
+    const c = list.find((x) => x.id === convId);
+    const t = findTool(c, toolId);
+    if (!c || !t) return;
+    const w = workerState(t);
+    const { title } = subagentInfo(t);
+    if (!w.agentId) return;
+    patchTool(convId, toolId, (x) => ({ ...x, bg: x.bg ?? { status: "stopped" } }));
+    sendIn(c, `Stop ${title}`, `Stop the background agent "${title}" (agent id ${w.agentId}) with TaskStop, then reply in one short line.`);
   }
 
   /** Subagents on: add the instruction to what the CLI receives (the message shown in the chat stays as typed). */
@@ -781,6 +906,15 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   const running = !!runId;
   const busyHere = !!conv && busyIds.includes(conv.id);
   const busyElsewhere = busyHere && !running;
+  /** A reply's state: answering now, queued behind it, or done. Another device's run shows on the last message. */
+  const replyState = (msgId: string, index: number): "active" | "queued" | "idle" => {
+    if (!conv) return "idle";
+    const q = runQueue[conv.id] ?? [];
+    const at = q.findIndex((r) => msgOf.current.get(r) === msgId);
+    if (at === 0) return "active";
+    if (at > 0) return "queued";
+    return busyElsewhere && index === conv.messages.length - 1 ? "active" : "idle";
+  };
 
   // First launch on this computer: the setup flow (default agent, surface, theme, project folder).
   if (!isRemote() && settings.onboardingDone !== "1") return <Onboarding settings={settings} onSetting={onSetting} theme={theme} onTheme={setTheme} onDone={() => {}} />;
@@ -1225,7 +1359,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
                 ) : (
                   <div className="mx-auto max-w-[744px] space-y-5 px-3 py-4">
                     {conv.messages.map((m, i) => (
-                      <Message key={m.id} message={m} isLast={i === lastIdx} running={running || busyHere} onRegenerate={regenerate} onAllow={allow} onReject={reject} />
+                      <Message key={m.id} message={m} isLast={i === lastIdx} running={replyState(m.id, i) !== "idle"} queued={replyState(m.id, i) === "queued"} onRegenerate={regenerate} onAllow={allow} onReject={reject} />
                     ))}
                     <div ref={endRef} />
                   </div>
@@ -1397,6 +1531,10 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
                 list={list.filter((c) => (c.mode ?? "code") === mode)}
                 activeId={home ? null : activeId}
                 onOpenSubagent={openSubagent}
+                activeSubId={subView}
+                dismissedSubs={dismissedSubs}
+                onDismissSub={dismissSub}
+                onStopSub={stopWorker}
                 busy={false}
                 busyIds={busyIds}
                 searchRequest={searchRequest}
@@ -1437,6 +1575,12 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
                     tool={findTool(parent, sub.toolId)!}
                     running={busyIds.includes(parent.id)}
                     onBack={() => setSubView(null)}
+                    onMessage={(text) => messageWorker(parent.id, sub.toolId, text)}
+                    onStop={() => stopWorker(parent.id, sub.toolId)}
+                    onRemove={() => {
+                      dismissSub(parent.id, sub.toolId);
+                      closeTab(subView!);
+                    }}
                   />
                 );
               })()}
@@ -1602,7 +1746,13 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
                 </header>
                 )}
 
-                <main className="min-h-0 flex-1 overflow-y-auto">
+                <main
+                  ref={mainRef}
+                  onScroll={(e) => {
+                    if (activeId) scrollMem.current.set(activeId, e.currentTarget.scrollTop);
+                  }}
+                  className="min-h-0 flex-1 overflow-y-auto"
+                >
                   {empty ? (
                     // opencode-style new session: big blocky wordmark, the composer, then the project row.
                     <div className="flex min-h-full flex-col items-center justify-center px-4 pb-24">
@@ -1622,7 +1772,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
                   ) : (
                     <div className="mx-auto max-w-[744px] space-y-8 px-6 pt-4 pb-8">
                       {conv.messages.map((m, i) => (
-                        <Message key={m.id} message={m} isLast={i === lastIdx} running={running || busyHere} onRegenerate={regenerate} onAllow={allow} onReject={reject} />
+                        <Message key={m.id} message={m} isLast={i === lastIdx} running={replyState(m.id, i) !== "idle"} queued={replyState(m.id, i) === "queued"} onRegenerate={regenerate} onAllow={allow} onReject={reject} />
                       ))}
                       <div ref={endRef} />
                     </div>

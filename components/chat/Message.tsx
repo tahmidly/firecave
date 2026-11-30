@@ -3,7 +3,8 @@
 import type { ReactNode } from "react";
 import type { ChatMessage, ToolCall } from "@/shared/types";
 import { CopyButton } from "@/components/CopyButton";
-import { RotateCcw, Image as ImageIcon } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Brain, ChevronRight, Clock, RotateCcw, Image as ImageIcon } from "lucide-react";
 import { Markdown } from "@/components/Markdown";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ContextGroup, ToolCard, isContextTool } from "./ToolCard";
@@ -14,6 +15,8 @@ import "./chat.css";
 interface Props {
   message: ChatMessage;
   isLast: boolean;
+  /** Sent while Claude was busy: waits in the live session until the current reply ends. */
+  queued?: boolean;
   running: boolean;
   onRegenerate: () => void;
   onAllow: (t: ToolCall) => void;
@@ -43,6 +46,116 @@ function Activity({ label }: { label: string }) {
   );
 }
 
+/** "8s", "1m 12s" */
+function duration(ms: number): string {
+  const s = Math.max(1, Math.round(ms / 1000));
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
+}
+
+/**
+ * Orca's turn block: one line ("Working…" while it runs, "Worked for 24s · 12 steps" after) with an arrow that unfolds
+ * the work — Claude's thinking ("Thought for 21s") and every step. Approvals waiting on you always stay visible.
+ */
+function WorkBlock({
+  m,
+  items,
+  streaming,
+  canAct,
+  hasText,
+  onAllow,
+  onReject,
+}: {
+  m: ChatMessage;
+  items: (ToolCall | ToolCall[])[];
+  streaming: boolean;
+  canAct: boolean;
+  hasText: boolean;
+  onAllow: (t: ToolCall) => void;
+  onReject: (t: ToolCall) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [thoughtOpen, setThoughtOpen] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!streaming) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [streaming]);
+
+  const steps = m.tools.length;
+  const thinking = m.thinking?.trim();
+  if (!streaming && !steps && !thinking) return null;
+
+  const started = m.startedAt;
+  const elapsed = started ? (streaming ? now : (m.endedAt ?? now)) - started : 0;
+  const last = m.tools[m.tools.length - 1];
+  const phase = !steps && !hasText ? "Thinking" : "Working";
+  const label = streaming ? phase : started && elapsed > 0 ? `Worked for ${duration(elapsed)}` : "Worked";
+  const waiting = m.tools.filter((t) => t.denied?.state === "pending");
+
+  return (
+    <div className="flex flex-col">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="group/work flex min-h-7 w-fit max-w-full items-center gap-2 rounded-md text-[14px] leading-5 text-[var(--chat-foreground-faint)] outline-none hover:text-[var(--chat-foreground)] focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {streaming ? <Spinner /> : null}
+        <span className={streaming ? "oc-shimmer" : undefined}>{label}</span>
+        {streaming && started && elapsed >= 1000 && <span className="tabular-nums">{duration(elapsed)}</span>}
+        {steps > 0 && (
+          <span className="tabular-nums">
+            · {steps} step{steps === 1 ? "" : "s"}
+          </span>
+        )}
+        <ChevronRight className={`size-3.5 shrink-0 transition-transform ${open ? "rotate-90" : ""}`} strokeWidth={2} />
+      </button>
+      {/* While it runs and is folded, the latest step peeks out under the line. */}
+      {streaming && !open && last && (
+        <div className="ms-5 truncate text-[12px] leading-5 text-[var(--chat-foreground-faint)] opacity-80">{last.name}</div>
+      )}
+
+      {open && (
+        <div className="mt-1 ms-1.5 flex flex-col gap-px border-s border-[var(--border-muted)] ps-3">
+          {thinking && (
+            <div className="mb-1">
+              <button
+                type="button"
+                aria-expanded={thoughtOpen}
+                onClick={() => setThoughtOpen((o) => !o)}
+                className="flex min-h-6.5 items-center gap-1.5 text-[13px] text-[var(--chat-foreground-faint)] outline-none hover:text-[var(--chat-foreground)]"
+              >
+                <Brain className="size-3.5" strokeWidth={1.75} />
+                {m.thinkingMs ? `Thought for ${duration(m.thinkingMs)}` : streaming ? "Thinking" : "Thoughts"}
+                <ChevronRight className={`size-3.5 transition-transform ${thoughtOpen ? "rotate-90" : ""}`} strokeWidth={2} />
+              </button>
+              {thoughtOpen && (
+                <div className="max-h-80 overflow-y-auto whitespace-pre-wrap py-1 ps-5 text-[13px] leading-relaxed text-[var(--chat-foreground-faint)]">{thinking}</div>
+              )}
+            </div>
+          )}
+          {items.map((x) =>
+            Array.isArray(x) ? (
+              <ContextGroup key={x[0].id} tools={x} running={streaming} canAct={canAct} onAllow={onAllow} onReject={onReject} />
+            ) : (
+              <ToolCard key={x.id} tool={x} running={streaming} canAct={canAct} onAllow={onAllow} onReject={onReject} />
+            ),
+          )}
+        </div>
+      )}
+
+      {!open && waiting.length > 0 && (
+        <div className="mt-1 flex flex-col gap-px">
+          {waiting.map((t) => (
+            <ToolCard key={t.id} tool={t} running={streaming} canAct={canAct} onAllow={onAllow} onReject={onReject} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Orca's message actions: 24px ghost squares in the faint chat colour (copy, retry). */
 const ACTION = "h-6 min-w-6 rounded-md px-0";
 
@@ -67,7 +180,7 @@ function ActionButton({ label, onClick, children }: { label: string; onClick: ()
 }
 
 /** Orca-style turn: the user's prompt in a bordered bubble on the right, the reply as plain prose with tool lines. */
-export function Message({ message: m, isLast, running, onRegenerate, onAllow, onReject }: Props) {
+export function Message({ message: m, isLast, running, queued, onRegenerate, onAllow, onReject }: Props) {
   if (m.role === "user") {
     return (
       <div className="oc-reveal-host flex w-full flex-col items-end gap-0.5">
@@ -112,37 +225,24 @@ export function Message({ message: m, isLast, running, onRegenerate, onAllow, on
     );
   }
 
-  const streaming = running && isLast;
+  const streaming = running;
   const items = groupTools(m.tools);
   const canAct = !running;
 
   return (
     <div className="oc-reveal-host flex w-full min-w-0 flex-col text-[14px] leading-relaxed text-[var(--chat-foreground)]">
-      {items.length > 0 && (
-        <div className="flex flex-col gap-px">
-          {items.map((x) =>
-            Array.isArray(x) ? (
-              <ContextGroup key={x[0].id} tools={x} running={streaming} canAct={canAct} onAllow={onAllow} onReject={onReject} />
-            ) : (
-              <ToolCard key={x.id} tool={x} running={streaming} canAct={canAct} onAllow={onAllow} onReject={onReject} />
-            ),
-          )}
+      {queued ? (
+        <div className="flex min-h-7 items-center gap-2 text-[14px] leading-5 text-[var(--chat-foreground-faint)]">
+          <Clock className="size-3.5" strokeWidth={1.75} />
+          Queued: Claude answers this after the current reply
         </div>
+      ) : (
+        <WorkBlock m={m} items={items} streaming={streaming} canAct={canAct} hasText={!!m.text} onAllow={onAllow} onReject={onReject} />
       )}
 
-      {m.text ? (
-        <div className={items.length ? "mt-3" : undefined}>
+      {m.text && (
+        <div className={items.length || streaming || m.thinking ? "mt-3" : undefined}>
           <Markdown>{m.text}</Markdown>
-        </div>
-      ) : streaming ? (
-        <div className={items.length ? "mt-3" : undefined}>
-          <Activity label="Thinking" />
-        </div>
-      ) : null}
-
-      {m.text && streaming && (
-        <div className="mt-3">
-          <Activity label="Working" />
         </div>
       )}
 
