@@ -32,6 +32,9 @@ interface Props {
   onOpenHelp?: () => void;
   /** Right-click menu on a session (opencode): add it as a tab without switching, rename, delete. */
   onOpenInBackground?: (id: string) => void;
+  /** Project row right-click menu */
+  onRevealProject?: (dir: string) => void;
+  onRemoveProject?: (dir: string) => void;
   onRename?: (id: string, title: string) => void;
   onDelete?: (id: string) => void;
   mobile?: boolean;
@@ -121,7 +124,7 @@ function moveFocus(e: ReactKeyboardEvent<HTMLElement>, root: HTMLElement | null,
 }
 
 export function HomePage(props: Props): JSX.Element {
-  const { mode, sessions, projects, busyIds, onOpenSession, onNewSession, onOpenProject, onNewProject, onOpenFolder, onOpenSettings, onOpenHelp, onOpenInBackground, onRename, onDelete, mobile } = props;
+  const { mode, sessions, projects, busyIds, onOpenSession, onNewSession, onOpenProject, onNewProject, onOpenFolder, onOpenSettings, onOpenHelp, onRevealProject, onRemoveProject, onOpenInBackground, onRename, onDelete, mobile } = props;
   const [deleting, setDeleting] = useState<Conversation | null>(null);
   const code = mode === "code";
   const [query, setQuery] = useState("");
@@ -205,6 +208,8 @@ export function HomePage(props: Props): JSX.Element {
               onOpenFolder={onOpenFolder}
               onOpenSettings={onOpenSettings}
               onOpenHelp={onOpenHelp}
+              onRevealProject={onRevealProject}
+              onRemoveProject={onRemoveProject}
             />
           )}
 
@@ -646,7 +651,11 @@ function ProjectsColumn({
   onOpenFolder,
   onOpenSettings,
   onOpenHelp,
+  onRevealProject,
+  onRemoveProject,
 }: {
+  onRevealProject?: (dir: string) => void;
+  onRemoveProject?: (dir: string) => void;
   projects: ProjectSummary[];
   selected: ProjectSummary | null;
   onPick: (dir: string | null) => void;
@@ -692,6 +701,8 @@ function ProjectsColumn({
               selected={!!selected && pathKey(selected.dir) === pathKey(p.dir)}
               onPick={onPick}
               onOpenProject={onOpenProject}
+              onReveal={onRevealProject}
+              onRemove={onRemoveProject}
             />
           ))}
           {projects.length === 0 && onOpenFolder && (
@@ -730,14 +741,43 @@ function ProjectRow({
   selected,
   onPick,
   onOpenProject,
+  onReveal,
+  onRemove,
 }: {
   p: ProjectSummary;
   selected: boolean;
   onPick: (dir: string | null) => void;
   onOpenProject: (dir: string) => void;
+  onReveal?: (dir: string) => void;
+  onRemove?: (dir: string) => void;
 }) {
   const name = folderName(p.dir);
   return (
+    <ContextMenu
+      menu={
+        <>
+          <DropdownMenuItem onClick={() => onOpenProject(p.dir)}>
+            <Icon name="new-session" className="text-muted-foreground" /> New session
+          </DropdownMenuItem>
+          {onReveal && (
+            <DropdownMenuItem onClick={() => onReveal(p.dir)}>
+              <Icon name="folder" className="text-muted-foreground" /> {typeof navigator !== "undefined" && /Mac/.test(navigator.platform) ? "Open in Finder" : "Open in Explorer"}
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem onClick={() => void navigator.clipboard?.writeText(p.dir)}>
+            <Icon name="copy" className="text-muted-foreground" /> Copy path
+          </DropdownMenuItem>
+          {onRemove && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem variant="destructive" onClick={() => onRemove(p.dir)}>
+                <Icon name="trash" /> Remove project…
+              </DropdownMenuItem>
+            </>
+          )}
+        </>
+      }
+    >
     <div className={cn("group/project relative flex h-7 min-w-0 items-center rounded-[6px] bg-(--row-bg)", rowSurface(selected))}>
       <button
         type="button"
@@ -767,6 +807,7 @@ function ProjectRow({
         </IconBtn>
       </div>
     </div>
+    </ContextMenu>
   );
 }
 

@@ -109,6 +109,8 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   /** Session header ⋯ menu: inline rename and delete confirmation. */
   const [renaming, setRenaming] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  /** Project folder waiting for "Remove project" confirmation. */
+  const [removingProject, setRemovingProject] = useState<string | null>(null);
   /** Any navigation (settings, a session, a new session) also leaves the Projects page. */
   const setShowSettings = (v: SettingsPageId | null) => {
     setShowProjects(false);
@@ -697,6 +699,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
       onNewProject={canCreate ? () => setNewProject(true) : undefined}
       onOpenFolder={canCreate ? () => void pickFolder().then(() => setShowSettings(null)) : undefined}
       onReveal={api?.projectReveal ? (dir: string) => void api.projectReveal!(dir).catch((e: unknown) => setLog((l) => [...l, String(e)])) : undefined}
+      onRemove={setRemovingProject}
       onBack={() => setShowProjects(false)}
     />
   );
@@ -860,6 +863,41 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
     <TooltipProvider delay={300}>
       <div className="flex h-screen flex-col overflow-hidden bg-deep p-px text-foreground">
         {newProjectDialog}
+        <Dialog open={!!removingProject} onOpenChange={(o) => !o && setRemovingProject(null)}>
+          <DialogContent className="sm:max-w-[420px]">
+            <DialogHeader>
+              <DialogTitle>Remove project?</DialogTitle>
+              <DialogDescription>
+                &ldquo;<bdi>{removingProject?.split(/[\\/]/).filter(Boolean).pop()}</bdi>&rdquo; and its{" "}
+                {list.filter((c) => c.cwd === removingProject).length} session(s) will be removed from Firecave. The folder and its files on
+                your computer are not touched.
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Btn variant="ghost" onClick={() => setRemovingProject(null)}>
+                Cancel
+              </Btn>
+              <Btn
+                variant="danger"
+                onClick={() => {
+                  const dir = removingProject;
+                  setRemovingProject(null);
+                  if (!dir) return;
+                  const ids = list.filter((c) => c.cwd === dir && !runs[c.id]).map((c) => c.id);
+                  if (ids.includes(activeId ?? "")) quietPick.current = true; // stay where we are (Home / Projects)
+                  setOpenTabs((t) => t.filter((x) => !ids.includes(x)));
+                  for (const id of ids) remove(id);
+                  if (ids.includes(activeId ?? "") && !home && !showProjects) {
+                    setHomeMode(mode);
+                    setHome(true);
+                  }
+                }}
+              >
+                Remove
+              </Btn>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
         <Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>
           <DialogContent className="sm:max-w-[400px]">
             <DialogHeader>
@@ -957,6 +995,8 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
                 onOpenSettings={() => setShowSettings("preferences")}
                 onOpenHelp={() => window.open("https://github.com/tahmidly/firecave#readme", "_blank", "noopener")}
                 onOpenInBackground={(id) => setOpenTabs((t) => (t.includes(id) ? t : [...t, id]))}
+                onRevealProject={api?.projectReveal ? (dir: string) => void api.projectReveal!(dir).catch((e: unknown) => setLog((l) => [...l, String(e)])) : undefined}
+                onRemoveProject={setRemovingProject}
                 onRename={(id, title) => update(id, (c) => ({ ...c, title }), false)}
                 onDelete={(id) => {
                   if (id === activeId) quietPick.current = true; // stay on Home

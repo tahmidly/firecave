@@ -6,6 +6,7 @@ import { DropdownMenu, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrig
 import { Btn, IconBtn, MenuSurface, Segmented } from "@/components/settings-ui";
 import { ProjectAvatar, folderName } from "@/components/shell/ProjectAvatar";
 import { cn } from "@/lib/utils";
+import { ContextMenu } from "@/components/shell/ContextMenu";
 
 export interface ProjectSummary {
   dir: string;
@@ -25,6 +26,8 @@ interface Props {
   onOpenFolder?: () => void;
   /** Desktop only: "Open in Explorer/Finder" menu item */
   onReveal?: (dir: string) => void;
+  /** Remove the project (and its sessions) from Firecave; files on disk are untouched. */
+  onRemove?: (dir: string) => void;
   /** Close the page (Escape too) */
   onBack: () => void;
   /** Phone layout: single column, 40px touch targets, back button in the header */
@@ -70,7 +73,7 @@ function Actions({ onNewProject, onOpenFolder, mobile }: Pick<Props, "onNewProje
   );
 }
 
-function ProjectCard({ p, onOpen, onReveal, mobile }: { p: ProjectSummary; onOpen: (dir: string) => void; onReveal?: (dir: string) => void; mobile?: boolean }) {
+function ProjectCard({ p, onOpen, onReveal, onRemove, mobile }: { p: ProjectSummary; onOpen: (dir: string) => void; onReveal?: (dir: string) => void; onRemove?: (dir: string) => void; mobile?: boolean }) {
   const name = folderName(p.dir);
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -143,6 +146,15 @@ function ProjectCard({ p, onOpen, onReveal, mobile }: { p: ProjectSummary; onOpe
               <Icon name="copy" className="text-muted-foreground" />
               Copy path
             </DropdownMenuItem>
+            {onRemove && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant="destructive" className={cn(mobile && "min-h-10")} onClick={(e) => { e.stopPropagation(); onRemove(p.dir); }}>
+                  <Icon name="trash" />
+                  Remove project…
+                </DropdownMenuItem>
+              </>
+            )}
           </MenuSurface>
         </DropdownMenu>
       </div>
@@ -161,7 +173,7 @@ function ProjectCard({ p, onOpen, onReveal, mobile }: { p: ProjectSummary; onOpe
  * Projects page (claude.ai's Projects grid in opencode dress): header with actions, a search field and Recent / Name
  * sort, then a grid of project cards. Clicking a card starts a new session in that project. Escape closes the page.
  */
-export function ProjectsPage({ projects, onOpen, onNewProject, onOpenFolder, onReveal, onBack, mobile }: Props) {
+export function ProjectsPage({ projects, onOpen, onNewProject, onOpenFolder, onReveal, onRemove, onBack, mobile }: Props) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<Sort>("recent");
   const root = useRef<HTMLDivElement>(null);
@@ -291,7 +303,34 @@ export function ProjectsPage({ projects, onOpen, onNewProject, onOpenFolder, onR
             ) : (
               <div className={cn("mt-4 grid gap-3", mobile ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3")}>
                 {shown.map((p) => (
-                  <ProjectCard key={p.dir} p={p} onOpen={onOpen} onReveal={onReveal} mobile={mobile} />
+                  <ContextMenu
+                    key={p.dir}
+                    menu={
+                      <>
+                        <DropdownMenuItem onClick={() => onOpen(p.dir)}>
+                          <Icon name="new-session" className="text-muted-foreground" /> New session
+                        </DropdownMenuItem>
+                        {onReveal && (
+                          <DropdownMenuItem onClick={() => onReveal(p.dir)}>
+                            <Icon name="folder" className="text-muted-foreground" /> {isMac() ? "Open in Finder" : "Open in Explorer"}
+                          </DropdownMenuItem>
+                        )}
+                        <DropdownMenuItem onClick={() => void navigator.clipboard?.writeText(p.dir)}>
+                          <Icon name="copy" className="text-muted-foreground" /> Copy path
+                        </DropdownMenuItem>
+                        {onRemove && (
+                          <>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem variant="destructive" onClick={() => onRemove(p.dir)}>
+                              <Icon name="trash" /> Remove project…
+                            </DropdownMenuItem>
+                          </>
+                        )}
+                      </>
+                    }
+                  >
+                    <ProjectCard p={p} onOpen={onOpen} onReveal={onReveal} onRemove={onRemove} mobile={mobile} />
+                  </ContextMenu>
                 ))}
               </div>
             )}
