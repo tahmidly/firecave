@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import type { ProviderId, ProviderStatus } from "@/shared/types";
+import type { IssueTag, ProviderId, ProviderStatus } from "@/shared/types";
+import { Ticket } from "lucide-react";
 import { Icon, type IconName } from "@/components/Icon";
 import {
   DropdownMenu,
@@ -105,6 +106,37 @@ interface Props {
   /** Add images: paste, drop, or "+" → Attach image. Unset = images not supported (e.g. not Claude Code). */
   onAddImages?: (files: File[]) => Promise<number> | number | void;
   onRemoveImage?: (id: string) => void;
+  /** A ticket attached to the next message (from Tasks): shown as a tag; the full ticket goes to the agent on send. */
+  issue?: IssueTag | null;
+  onRemoveIssue?: () => void;
+}
+
+/** The ticket tag: tracker mark, key and title, like a link card in the box. */
+export function IssueTagChip({ issue, onRemove, className }: { issue: IssueTag; onRemove?: () => void; className?: string }) {
+  return (
+    <span
+      title={`${issue.key} · ${issue.title}\n${issue.url}`}
+      className={cn(
+        "inline-flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-[8px] bg-layer-1 ps-2 text-[12px] leading-4 text-foreground shadow-[inset_0_0_0_0.5px_var(--border-strong)] dark:bg-layer-2",
+        onRemove ? "pe-1" : "pe-2.5",
+        className,
+      )}
+    >
+      <Ticket className="size-3.5 shrink-0 text-[#2684ff]" strokeWidth={2} aria-hidden />
+      <span className="shrink-0 font-mono text-[11px] font-medium text-muted-foreground">{issue.key}</span>
+      <span className="min-w-0 truncate">{issue.title}</span>
+      {onRemove && (
+        <button
+          type="button"
+          aria-label={`Remove ${issue.key}`}
+          onClick={onRemove}
+          className="ms-0.5 flex size-5 shrink-0 items-center justify-center rounded-[5px] text-icon-muted outline-none hover:bg-accent hover:text-icon focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Icon name="close" size={12} />
+        </button>
+      )}
+    </span>
+  );
 }
 
 /** An image waiting to be sent: a small preview for the thumbnail. */
@@ -337,7 +369,7 @@ export function Composer(p: Props) {
     return () => ro.disconnect();
   }, [p.value, maxHeight]);
 
-  const canSend = !p.disabled && (!!p.value.trim() || images.length > 0);
+  const canSend = !p.disabled && (!!p.value.trim() || images.length > 0 || !!p.issue);
   /** Built-in CLIs have fixed model lists; API providers list the model ids the user entered. */
   const modelsFor = (id: ProviderId) => {
     if (PROVIDER_MODELS[id]) return PROVIDER_MODELS[id];
@@ -414,6 +446,11 @@ export function Composer(p: Props) {
             e.target.value = "";
           }}
         />
+        {p.issue && (
+          <div className="flex px-3 pt-3">
+            <IssueTagChip issue={p.issue} onRemove={p.onRemoveIssue} />
+          </div>
+        )}
         <ImageStrip images={images} onRemove={p.onRemoveImage ? removeImage : undefined} />
         {/* Image references live in the text, like Orca's pills: "[Image #n]" tokens, painted as pills by a mirror
             layer behind the (transparent) textarea, so they can be typed around, moved or deleted like words. */}
@@ -455,7 +492,7 @@ export function Composer(p: Props) {
           }}
           rows={1}
           disabled={p.disabled}
-          placeholder={p.placeholder ?? PLACEHOLDER}
+          placeholder={p.issue && !p.placeholder ? `Add instructions for ${p.issue.key} (optional), then send` : (p.placeholder ?? PLACEHOLDER)}
           className="relative z-10 block max-h-60 min-h-11 w-full resize-none bg-transparent pb-2 pe-3 ps-4 pt-4 text-[13px] font-[440] leading-5 text-foreground outline-none placeholder:text-faint disabled:opacity-60"
         />
         </div>

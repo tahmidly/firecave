@@ -8,6 +8,7 @@ import { Markdown } from "@/components/Markdown";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ContextGroup, ToolCard, isContextTool } from "./ToolCard";
 import { Spinner } from "./Spinner";
+import { IssueTagChip } from "./Composer";
 import "./chat.css";
 
 interface Props {
@@ -71,6 +72,11 @@ export function Message({ message: m, isLast, running, onRegenerate, onAllow, on
     return (
       <div className="oc-reveal-host flex w-full flex-col items-end gap-0.5">
         <div className="ms-auto flex w-fit min-w-0 max-w-[80%] flex-col items-end gap-1.5 max-md:max-w-[85%]">
+          {m.issue && (
+            <a href={m.issue.url} target="_blank" rel="noreferrer" className="max-w-full rounded-[8px] outline-none hover:opacity-80 focus-visible:ring-2 focus-visible:ring-ring">
+              <IssueTagChip issue={m.issue} />
+            </a>
+          )}
           {m.images && m.images.length > 0 && (
             <div className="flex flex-wrap justify-end gap-1.5">
               {m.images.map((src, i) => (

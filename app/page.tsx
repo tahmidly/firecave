@@ -7,7 +7,7 @@ import { startCloudSync } from "@/lib/cloud";
 import { onCloudApplied } from "@/lib/cloud-events";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/Icon";
-import type { AgentInfo, AppMode, ClaudeStatus, Effort, GitInfo, PromptImage, ProviderId, ProviderStatus, RunMessage, Settings } from "@/shared/types";
+import type { AgentInfo, AppMode, ClaudeStatus, Effort, GitInfo, PromptImage, ProviderId, ProviderStatus, RunMessage, Settings, TrackerIssue } from "@/shared/types";
 
 /** An image attached in the composer: what Claude gets (base64) plus the preview shown in the chat. */
 type AttachedImage = PromptImage & { id: string; name: string; preview: string };
@@ -126,6 +126,8 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   const [input, setInput] = useState("");
   /** Images attached to the next message (paste, drop or "+" → Attach image). */
   const [images, setImages] = useState<AttachedImage[]>([]);
+  /** A ticket from Tasks waiting to be sent: a tag in the box, the full ticket text goes to the agent. */
+  const [issueAttach, setIssueAttach] = useState<TrackerIssue | null>(null);
   /** Runs in progress on this device, per session (convId -> runId). Several sessions can work at once. */
   const [runs, setRuns] = useState<Record<string, string>>({});
   /** Conversations Claude is working on right now, on any device */
@@ -619,18 +621,30 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   function send() {
     const typed = input.trim();
     const pics = images;
-    if ((!typed && !pics.length) || runId || !conv || busyHere) return;
+    const ticket = issueAttach;
+    if ((!typed && !pics.length && !ticket) || runId || !conv || busyHere) return;
     // Images go to Claude as "Image #1", "Image #2"…, the same numbers the thumbnails showed.
-    const prompt = typed || (pics.length === 1 ? "See the attached image." : "See the attached images.");
+    // A ticket goes in full (link, status, description…); what you typed follows as extra instructions.
+    const base = typed || (pics.length ? (pics.length === 1 ? "See the attached image." : "See the attached images.") : "");
+    const prompt = ticket ? `${issuePrompt(ticket)}${typed ? `\n\nInstructions: ${typed}` : ""}` : base;
     setInput("");
     setImages([]);
-    const title = (c: Conversation) => (c.messages.length === 0 ? (typed || (pics.length === 1 ? "Image" : `${pics.length} images`)).slice(0, 48) : c.title);
+    setIssueAttach(null);
+    const title = (c: Conversation) =>
+      c.messages.length === 0 ? (ticket ? `${ticket.key}: ${ticket.title}` : typed || (pics.length === 1 ? "Image" : `${pics.length} images`)).slice(0, 48) : c.title;
     update(conv.id, (c) => ({
       ...c,
       title: title(c),
       messages: [
         ...c.messages,
-        { id: uid(), role: "user", text: typed, tools: [], images: pics.length ? pics.map((x) => x.preview) : undefined },
+        {
+          id: uid(),
+          role: "user",
+          text: typed,
+          tools: [],
+          images: pics.length ? pics.map((x) => x.preview) : undefined,
+          issue: ticket ? { tracker: ticket.tracker, key: ticket.key, title: ticket.title, url: ticket.url } : undefined,
+        },
         { id: uid(), role: "assistant", text: "", tools: [] },
       ],
     }));
@@ -913,6 +927,8 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
       images={images.map(({ id, name, preview }) => ({ id, name, preview }))}
       onAddImages={provider === "claude" ? addImages : undefined}
       onRemoveImage={(id) => setImages((cur) => cur.filter((x) => x.id !== id))}
+      issue={issueAttach ? { tracker: issueAttach.tracker, key: issueAttach.key, title: issueAttach.title, url: issueAttach.url } : null}
+      onRemoveIssue={() => setIssueAttach(null)}
       subagents={subagents}
       onSubagents={mode === "code" && provider === "claude" ? setSubagents : undefined}
       fast={!!conv.fast}
@@ -1011,7 +1027,8 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
       onConnect={() => setShowSettings("extensions")}
       onStart={(issue) => {
         createConv(mode === "code" ? ((conv.mode ?? "code") === "code" && conv.cwd) || settings.defaultDir || null : null, conv.model, "code");
-        setInput(issuePrompt(issue));
+        setInput("");
+        setIssueAttach(issue);
         setShowSettings(null);
       }}
     />

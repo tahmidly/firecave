@@ -173,6 +173,16 @@ export interface ChatMessage {
   tools: ToolCall[];
   /** Images sent with a user message: small preview data URLs (the full images go to the CLI, not into history). */
   images?: string[];
+  /** A ticket the message was about (Tasks → Start session): shown as a tag; its full text went to the agent. */
+  issue?: IssueTag;
+}
+
+/** A tracker ticket shown as a tag in the composer and the message. */
+export interface IssueTag {
+  tracker: string;
+  key: string;
+  title: string;
+  url: string;
 }
 
 /** An image attached to a prompt (base64, no data: prefix). */
