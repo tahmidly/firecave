@@ -1,9 +1,22 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Moon, Star, Sun } from "lucide-react";
-import type { Conversation } from "@/shared/types";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Bell, ChevronDown, CircleCheck, FolderPlus, GitBranch, House, Moon, Plus, SlidersHorizontal, Star, Sun, FolderX, Inbox } from "lucide-react";
+import type { Conversation, GitInfo } from "@/shared/types";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { AddProjectMenu, type AddProjectKind } from "@/components/AddProjectMenu";
+import { AgentGlyph } from "@/components/shell/AgentGlyph";
 import { Icon, type IconName } from "@/components/Icon";
 import { Logo } from "@/components/Logo";
 import { ContextMenu } from "@/components/shell/ContextMenu";
@@ -53,14 +66,79 @@ interface Props {
   mobile?: boolean;
   /** Code mode: show the "Projects" nav row, which opens the Projects page. */
   onProjects?: () => void;
+  /** Code mode: the "Tasks" nav row (Jira / Linear / GitHub issues). */
+  onTasks?: () => void;
+  tasksOpen?: boolean;
   /** The Projects page is showing (highlights its nav row). */
   projectsOpen?: boolean;
   /** Pin / unpin a session in the Starred section. */
   onStar?: (id: string, starred: boolean) => void;
   /** Open a subagent in its own tab. */
   onOpenSubagent?: (convId: string, toolId: string) => void;
-  /** Start a new session in a folder (the "+" on a folder heading). */
+  /** Start a new session in a folder (the "+" on a project or checkout row). */
   onNewInFolder?: (dir: string) => void;
+  /** Git details per session folder (cwd): groups checkouts under their project and labels them with the branch. */
+  gitInfo?: Record<string, GitInfo | undefined>;
+  /** The Projects header's "Add project" menu: browse for a folder, clone a repository or create a project. */
+  onAddProject?: (kind: AddProjectKind) => void;
+  /** Project row menu: show the folder in Explorer / Finder. */
+  onRevealProject?: (dir: string) => void;
+  /** Project row menu: remove the project (and its sessions) from Firecave. */
+  onRemoveProject?: (dir: string) => void;
+  /** New workspace (git worktree on its own branch, 1–5 parallel agents) in a project. */
+  onNewWorkspace?: (dir: string) => void;
+  /** Remove a linked worktree (its folder and, optionally, its branch). */
+  onRemoveWorktree?: (dir: string) => void;
+}
+
+/** Orca's short relative time: "now", "5m", "3h", "2d", "4w". */
+function shortAgo(ts: number, now = Date.now()): string {
+  const s = Math.max(0, Math.round((now - ts) / 1000));
+  if (s < 60) return "now";
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  if (s < 86400 * 7) return `${Math.floor(s / 86400)}d`;
+  if (s < 86400 * 365) return `${Math.floor(s / (86400 * 7))}w`;
+  return `${Math.floor(s / (86400 * 365))}y`;
+}
+
+const AGENT_NAMES: Record<string, string> = { codex: "codex", opencode: "opencode", cursor: "cursor", copilot: "copilot", gemini: "gemini" };
+
+/** The pill on a session row: the model the CLI reported, the chosen model, or the terminal agent's name. */
+function modelPill(c: Conversation): string | null {
+  if (c.agent) return AGENT_NAMES[c.agent] ?? c.agent;
+  const m = c.stats?.model ?? (c.model && c.model !== "default" ? c.model : null);
+  // "claude-opus-5-5" -> "opus-5-5": the agent icon already says which CLI it is.
+  return m ? m.replace(/^claude-/, "").replace(/\[1m\]$/, " 1M") : null;
+}
+
+function loadLocal(k: string): string | null {
+  try {
+    return localStorage.getItem(k);
+  } catch {
+    return null;
+  }
+}
+function saveLocal(k: string, v: string): void {
+  try {
+    localStorage.setItem(k, v);
+  } catch {
+    /* ignore */
+  }
+}
+
+/** A checkout (folder sessions run in) inside a project: the main checkout or a linked worktree. */
+interface Checkout {
+  cwd: string;
+  items: Conversation[];
+  last: number;
+}
+interface ProjectGroup {
+  /** Main checkout path ("" = sessions without a project) */
+  dir: string;
+  checkouts: Checkout[];
+  last: number;
+  count: number;
 }
 
 /** Sidebar nav row (opencode's SidebarAction): 28px, 13px, faint until hovered, a tint plus base text when current. */
@@ -109,11 +187,51 @@ export function Sidebar({
   searchRequest,
   mobile = false,
   onProjects,
+  onTasks,
+  tasksOpen = false,
   projectsOpen = false,
   onStar,
   onNewInFolder,
   onOpenSubagent,
+  gitInfo = {},
+  onAddProject,
+  onRevealProject,
+  onRemoveProject,
+  onNewWorkspace,
+  onRemoveWorktree,
 }: Props) {
+  /** Bell: "activity" shows every session in one list, newest first, instead of the project tree. */
+  const [view, setView] = useState<"projects" | "activity">(() => (loadLocal("localclaw.sidebar.view") === "activity" ? "activity" : "projects"));
+  const [sort, setSort] = useState<"recent" | "name" | "custom">(() => {
+    const v = loadLocal("localclaw.sidebar.sort");
+    return v === "name" || v === "custom" ? v : "recent";
+  });
+  /** Drag-and-drop order, remembered per device: project folders, and session ids per project folder. */
+  const [projOrder, setProjOrder] = useState<string[]>(() => {
+    try {
+      const v = JSON.parse(loadLocal("localclaw.sidebar.projOrder") ?? "[]");
+      return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+    } catch {
+      return [];
+    }
+  });
+  const [sessOrder, setSessOrder] = useState<Record<string, string[]>>(() => {
+    try {
+      const v = JSON.parse(loadLocal("localclaw.sidebar.sessOrder") ?? "{}");
+      return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, string[]>) : {};
+    } catch {
+      return {};
+    }
+  });
+  useEffect(() => saveLocal("localclaw.sidebar.projOrder", JSON.stringify(projOrder)), [projOrder]);
+  useEffect(() => saveLocal("localclaw.sidebar.sessOrder", JSON.stringify(sessOrder)), [sessOrder]);
+  /** What is being dragged, and where it would land (before / after the row under the pointer). */
+  const [drag, setDrag] = useState<{ kind: "project" | "session"; id: string; dir: string } | null>(null);
+  const [dropAt, setDropAt] = useState<{ id: string; after: boolean } | null>(null);
+  const [showEmpty, setShowEmpty] = useState(() => loadLocal("localclaw.sidebar.showEmpty") === "1");
+  useEffect(() => saveLocal("localclaw.sidebar.view", view), [view]);
+  useEffect(() => saveLocal("localclaw.sidebar.sort", sort), [sort]);
+  useEffect(() => saveLocal("localclaw.sidebar.showEmpty", showEmpty ? "1" : "0"), [showEmpty]);
   /** Folder groups the user collapsed (by path; "" = no project). */
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [q, setQ] = useState("");
@@ -153,25 +271,126 @@ export function Sidebar({
     const shown = [...list]
       .sort((a, b) => b.updatedAt - a.updatedAt)
       // A session only shows up once something has been sent in it.
-      .filter((c) => c.messages.length > 0)
+      .filter((c) => c.messages.length > 0 || !!c.agent)
       .filter((c) => !s || c.title.toLowerCase().includes(s) || c.messages.some((m) => m.text.toLowerCase().includes(s)));
     return { starred: shown.filter((c) => c.starred), recents: shown.filter((c) => !c.starred) };
   }, [list, q]);
 
-  /** Unstarred sessions divided by project folder, the most recently active folder first ("" = no project). */
-  const folders = useMemo(() => {
-    const m = new Map<string, Conversation[]>();
-    for (const c of recents) {
-      const k = c.cwd ?? "";
-      m.set(k, [...(m.get(k) ?? []), c]);
-    }
-    return [...m.entries()];
-  }, [recents]);
-  // Only one bucket and it has no folder (e.g. Chat mode): a plain "Recents" list.
-  const plainRecents = folders.length === 1 && folders[0][0] === "";
+  /**
+   * Unstarred sessions as a tree: project (its main checkout) -> checkout (the session's folder) -> sessions.
+   * Projects sort by latest activity or name; "No project" always comes last.
+   */
+  const projects = useMemo((): ProjectGroup[] => {
+    const m = new Map<string, Map<string, Conversation[]>>();
+    const add = (c: Conversation, withSession: boolean) => {
+      const cwd = c.cwd ?? "";
+      const dir = cwd ? (gitInfo[cwd]?.mainRoot ?? cwd) : "";
+      const p = m.get(dir) ?? new Map<string, Conversation[]>();
+      const items = p.get(cwd) ?? [];
+      if (withSession) items.push(c);
+      p.set(cwd, items);
+      m.set(dir, p);
+    };
+    for (const c of recents) add(c, true);
+    // "Show empty projects": folders whose sessions were never used still get a (session-less) project row.
+    if (showEmpty && !q.trim()) for (const c of list) if (c.cwd && c.messages.length === 0 && !c.agent && !c.starred) add(c, false);
+    // Workspaces (linked worktrees) always get their card, like Orca, even before anything was sent there.
+    if (!q.trim()) for (const c of list) if (c.cwd && c.messages.length === 0 && !c.agent && gitInfo[c.cwd]?.mainCheckout === false) add(c, false);
+    const groups = [...m.entries()].map(([dir, byCwd]): ProjectGroup => {
+      const checkouts = [...byCwd.entries()]
+        .map(([cwd, items]): Checkout => ({ cwd, items, last: Math.max(0, ...items.map((c) => c.updatedAt), ...list.filter((c) => c.cwd === cwd).map((c) => c.updatedAt)) }))
+        // The main checkout first, then worktrees by activity.
+        .sort((a, b) => (a.cwd === dir ? -1 : b.cwd === dir ? 1 : b.last - a.last));
+      return { dir, checkouts, last: Math.max(0, ...checkouts.map((c) => c.last)), count: checkouts.reduce((n, c) => n + c.items.length, 0) };
+    });
+    return groups.sort((a, b) => {
+      if (!a.dir !== !b.dir) return a.dir ? -1 : 1;
+      if (sort === "custom") {
+        // Dragged order; projects that were never placed go first, newest first.
+        const ia = projOrder.indexOf(a.dir);
+        const ib = projOrder.indexOf(b.dir);
+        if (ia < 0 || ib < 0) return ia < 0 && ib < 0 ? b.last - a.last : ia < 0 ? -1 : 1;
+        return ia - ib;
+      }
+      return sort === "name" ? folderName(a.dir).localeCompare(folderName(b.dir), undefined, { sensitivity: "base" }) : b.last - a.last;
+    });
+  }, [recents, list, gitInfo, sort, showEmpty, q, projOrder]);
 
-  const ordered = [...starred, ...folders.flatMap(([, items]) => items)];
-  const emptyIds = list.filter((c) => c.messages.length === 0 && c.id !== activeId).map((c) => c.id);
+  /** A project's sessions: in the dragged order when there is one (new sessions on top), otherwise newest first. */
+  const orderSessions = (dir: string, items: Conversation[]) => {
+    const ord = sessOrder[dir];
+    const byRecent = [...items].sort((a, b) => b.updatedAt - a.updatedAt);
+    if (!ord?.length) return byRecent;
+    const known = byRecent.filter((c) => ord.includes(c.id)).sort((a, b) => ord.indexOf(a.id) - ord.indexOf(b.id));
+    return [...byRecent.filter((c) => !ord.includes(c.id)), ...known];
+  };
+
+  /** Drag handlers for a project header or a session row (desktop; sessions move within their own project). */
+  function dragProps(kind: "project" | "session", id: string, dir: string) {
+    if (mobile || q.trim()) return {};
+    const move = () => {
+      if (!drag || !dropAt || drag.id === dropAt.id) return;
+      const current =
+        kind === "project"
+          ? projects.map((g) => g.dir).filter(Boolean)
+          : orderSessions(dir, projects.find((g) => g.dir === dir)?.checkouts.flatMap((co) => co.items) ?? []).map((c) => c.id);
+      const without = current.filter((x) => x !== drag.id);
+      const at = without.indexOf(dropAt.id);
+      if (at < 0) return;
+      without.splice(dropAt.after ? at + 1 : at, 0, drag.id);
+      if (kind === "project") {
+        setProjOrder(without);
+        setSort("custom");
+      } else setSessOrder((o) => ({ ...o, [dir]: without }));
+    };
+    return {
+      draggable: true,
+      onDragStart: (e: React.DragEvent) => {
+        e.stopPropagation();
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", id);
+        setDrag({ kind, id, dir });
+      },
+      onDragEnd: () => {
+        setDrag(null);
+        setDropAt(null);
+      },
+      onDragOver: (e: React.DragEvent) => {
+        if (!drag || drag.kind !== kind || (kind === "session" && drag.dir !== dir)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (drag.id === id) return setDropAt(null);
+        const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+        const after = e.clientY > r.top + r.height / 2;
+        if (dropAt?.id !== id || dropAt.after !== after) setDropAt({ id, after });
+      },
+      onDrop: (e: React.DragEvent) => {
+        if (!drag || drag.kind !== kind) return;
+        e.preventDefault();
+        e.stopPropagation();
+        move();
+        setDrag(null);
+        setDropAt(null);
+      },
+    };
+  }
+
+  /** The blue line showing where a dragged row will land. */
+  const dropLine = (id: string) =>
+    dropAt?.id === id ? (
+      <span aria-hidden className={cn("pointer-events-none absolute inset-x-1 z-10 h-0.5 rounded-full bg-primary", dropAt.after ? "-bottom-[2px]" : "-top-[2px]")} />
+    ) : null;
+  // Chat mode (no project actions) with only folder-less sessions: a plain "Recents" list. Code mode always shows
+  // the Projects section, so its header (add project, new session) is there even before the first session.
+  const treeMode = !!(onNewInFolder || onAddProject);
+  const plainRecents = !treeMode && (projects.length === 0 || (projects.length === 1 && projects[0].dir === ""));
+  /** Activity view (bell): every shown session, newest first. */
+  const activity = useMemo(() => [...starred, ...recents].sort((a, b) => b.updatedAt - a.updatedAt), [starred, recents]);
+
+  const ordered =
+    view === "activity" && !plainRecents ? activity : [...starred, ...projects.flatMap((p) => p.checkouts.flatMap((c) => c.items))];
+  // Empty sessions in a workspace (linked worktree) keep its card in the list, so they are not "clean up" material.
+  const emptyIds = list.filter((c) => c.messages.length === 0 && !c.agent && c.id !== activeId && !(c.cwd && gitInfo[c.cwd]?.mainCheckout === false)).map((c) => c.id);
 
   function toggle(id: string) {
     setSelected((sel) => {
@@ -225,18 +444,105 @@ export function Sidebar({
     );
   }
 
-  /** `indent`: under a project heading, opencode indents the title past the heading's 16px icon (ps-8). */
-  function row(c: Conversation, indent = false) {
+  /** Project row ⋯ / right-click menu. */
+  function projectMenu(dir: string) {
+    const repo = !!gitInfo[dir]?.isRepo || Object.values(gitInfo).some((g) => g?.isRepo && g.mainRoot === dir);
+    return (
+      <>
+        {onNewInFolder && (
+          <DropdownMenuItem className={itemCls} disabled={busy} onClick={() => onNewInFolder(dir)}>
+            <Icon name="new-session" /> New session
+          </DropdownMenuItem>
+        )}
+        {onRevealProject && (
+          <DropdownMenuItem className={itemCls} onClick={() => onRevealProject(dir)}>
+            <Icon name="folder" /> Reveal in file manager
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem className={itemCls} onClick={() => void navigator.clipboard?.writeText(dir)}>
+          <Icon name="copy" /> Copy path
+        </DropdownMenuItem>
+        {onProjects && (
+          <DropdownMenuItem className={itemCls} onClick={onProjects}>
+            <Icon name="folder-add-left" /> Open Projects page
+          </DropdownMenuItem>
+        )}
+        {onRemoveProject && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant="destructive" className={itemCls} onClick={() => onRemoveProject(dir)}>
+              <Icon name="trash" /> Remove project…
+            </DropdownMenuItem>
+          </>
+        )}
+      </>
+    );
+  }
+
+  /** A checkout card's menu: worktree actions (the main checkout gets the project's new-workspace item). */
+  function checkoutMenu(cwd: string, label: string) {
+    const info = gitInfo[cwd];
+    return (
+      <>
+        {onNewInFolder && (
+          <DropdownMenuItem className={itemCls} disabled={busy} onClick={() => onNewInFolder(cwd)}>
+            <Icon name="new-session" /> New session here
+          </DropdownMenuItem>
+        )}
+        {onRevealProject && (
+          <DropdownMenuItem className={itemCls} onClick={() => onRevealProject(cwd)}>
+            <Icon name="folder" /> Reveal in file manager
+          </DropdownMenuItem>
+        )}
+        {info?.branch && (
+          <DropdownMenuItem className={itemCls} onClick={() => void navigator.clipboard?.writeText(info.branch ?? "")}>
+            <Icon name="copy" /> Copy branch name
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem className={itemCls} onClick={() => void navigator.clipboard?.writeText(cwd)}>
+          <Icon name="copy" /> Copy path
+        </DropdownMenuItem>
+        {onRemoveWorktree && info?.isRepo && info.mainCheckout === false && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant="destructive" className={itemCls} onClick={() => onRemoveWorktree(cwd)}>
+              <Icon name="trash" /> Remove worktree {label}…
+            </DropdownMenuItem>
+          </>
+        )}
+      </>
+    );
+  }
+
+  /**
+   * One session row. `depth`: 0 = top level (Starred, Recents, Activity), 2 = under a project and checkout row.
+   * Orca's compact agent row: status, agent mark, title, model pill and time (the time gives way to ⋯ on hover).
+   */
+  function row(c: Conversation, depth: 0 | 2 = 0, dir?: string) {
+    const indent = depth > 0;
     const isSelected = selected.has(c.id);
     const active = c.id === activeId && !projectsOpen;
     const running = busyIds.includes(c.id);
     const project = c.cwd ? folderName(c.cwd) : null;
     // Subagents are listed under the session that is open or still working.
-    const subs = active || running ? subagentsOf(c) : [];
+    const allSubs = active || running ? subagentsOf(c) : [];
+    // Subagent rows can be hidden per session (the chevron on the row); a running one still shows its spinner on the row.
+    const subsHidden = collapsed.has(`subs:${c.id}`);
+    const subs = subsHidden ? [] : allSubs;
+    const toggleSubs = () =>
+      setCollapsed((st) => {
+        const n = new Set(st);
+        const k = `subs:${c.id}`;
+        if (n.has(k)) n.delete(k);
+        else n.add(k);
+        return n;
+      });
+    const pill = modelPill(c);
     return (
       <Fragment key={c.id}>
       <ContextMenu menu={menuItems(c, isSelected)}>
         <div
+          {...(dir !== undefined ? dragProps("session", c.id, dir) : {})}
           role="button"
           tabIndex={0}
           aria-current={active ? "page" : undefined}
@@ -251,12 +557,15 @@ export function Sidebar({
           onKeyDown={(e) => e.key === "Enter" && !busy && onSelect(c.id)}
           className={cn(
             "oc-row group relative flex w-full shrink-0 cursor-default items-center gap-2 rounded-[6px] pe-2 leading-4 font-medium outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
-            mobile ? "h-10 text-[14px]" : "h-7 text-[13px]",
-            indent && !selecting ? "ps-8" : "ps-2",
-            active || isSelected ? "text-foreground" : "text-faint",
+            indent ? (mobile ? "h-9 text-[14px]" : "h-7 text-[13px]") : mobile ? "h-10 text-[14px]" : "h-7 text-[13px]",
+            indent ? "ps-2 font-normal" : "ps-2",
+            active || isSelected ? "text-foreground" : indent ? "text-muted-foreground" : "text-faint",
+            indent && active && "bg-background shadow-[0_0.5px_1px_rgba(0,0,0,0.06),inset_0_0_0_0.5px_var(--border-muted)] dark:bg-layer-3",
+            drag?.id === c.id && "opacity-40",
           )}
           title={project ? `${c.title}\n${c.cwd}` : c.title}
         >
+          {dropLine(c.id)}
           {selecting && (
             <span
               aria-hidden
@@ -268,13 +577,50 @@ export function Sidebar({
               {isSelected && <Icon name="check" size={12} />}
             </span>
           )}
+          {!selecting && (
+            <span className="flex size-3.5 shrink-0 items-center justify-center" aria-label={running ? "Working" : undefined}>
+              {running ? (
+                <span className="oc-activity scale-90" />
+              ) : c.agent ? (
+                <span className="size-1.5 rounded-full bg-success" aria-label="Terminal agent" />
+              ) : c.messages.length > 0 ? (
+                <CircleCheck className="size-3 text-success" strokeWidth={2.25} aria-label="Done" />
+              ) : null}
+            </span>
+          )}
+          <AgentGlyph agent={c.agent ?? c.provider ?? "claude"} size={13} className="-ms-0.5" />
           <span className="min-w-0 flex-1 truncate" dir="auto">
             {c.title}
           </span>
-          {running && (
-            <span className={cn("flex size-4 shrink-0 items-center justify-center", !mobile && "group-hover:hidden group-has-[[data-popup-open]]:hidden")}>
-              <span className="oc-activity" />
+          {pill && (
+            <span className="min-w-0 max-w-24 shrink truncate font-mono text-[10px] font-normal text-faint" title={pill}>
+              {pill}
             </span>
+          )}
+          <span
+            className={cn(
+              "shrink-0 text-[10px] font-normal tabular-nums text-faint",
+              // The time stays put on hover (no ⋯ swap); the session menu is a right-click away.
+              mobile && "hidden",
+            )}
+          >
+            {shortAgo(c.updatedAt)}
+          </span>
+          {allSubs.length > 0 && (
+            <button
+              type="button"
+              aria-label={subsHidden ? `Show ${allSubs.length} subagents` : "Hide subagents"}
+              aria-expanded={!subsHidden}
+              title={subsHidden ? `Show ${allSubs.length} subagent${allSubs.length === 1 ? "" : "s"}` : "Hide subagents"}
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleSubs();
+              }}
+              className="flex h-5 shrink-0 items-center gap-0.5 rounded-[4px] px-0.5 text-icon-muted outline-none hover:bg-accent hover:text-icon focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {subsHidden && <span className="text-[10px] tabular-nums">{allSubs.length}</span>}
+              <ChevronDown className={cn("size-3.5 transition-transform", subsHidden && "-rotate-90")} strokeWidth={2.25} />
+            </button>
           )}
           <DropdownMenu>
             <DropdownMenuTrigger
@@ -283,7 +629,7 @@ export function Sidebar({
               className={cn(
                 "items-center justify-center rounded-[4px] text-icon-muted outline-none hover:bg-accent hover:text-icon data-[popup-open]:flex data-[popup-open]:bg-pressed data-[popup-open]:text-icon",
                 // Phones have no hover: the options button is always there, and big enough to tap.
-                mobile ? "-mr-1.5 flex size-9 rounded-[6px]" : "-mr-1 hidden size-5 group-hover:flex",
+                mobile ? "-mr-1.5 flex size-9 rounded-[6px]" : "hidden",
               )}
             >
               <Icon name="outline-dots" size={mobile ? 16 : 14} />
@@ -312,7 +658,7 @@ export function Sidebar({
             className={cn(
               "oc-row flex w-full shrink-0 cursor-default items-center gap-2 rounded-[6px] pe-2 text-faint hover:text-muted-foreground",
               mobile ? "h-9 text-[13px]" : "h-6 text-[12px]",
-              indent ? "ps-11" : "ps-5",
+              indent ? "ps-6" : "ps-7",
             )}
           >
             <span className="flex size-3.5 shrink-0 items-center justify-center">
@@ -386,7 +732,9 @@ export function Sidebar({
         ) : (
           <NavRow tall={mobile} icon={icon("magnifying-glass")} label="Search" onClick={() => setSearching(true)} />
         )}
-        {onProjects && <NavRow tall={mobile} icon={icon("folder")} label="Projects" current={projectsOpen} onClick={onProjects} />}
+        {onTasks && (
+          <NavRow tall={mobile} icon={icon("checklist")} label="Tasks" current={tasksOpen} onClick={onTasks} />
+        )}
       </nav>
 
       {/* opencode: a 16px gap under the actions, then rows 3px apart; section headings get 8px more above them. */}
@@ -403,77 +751,169 @@ export function Sidebar({
             {recents.map((c) => row(c))}
           </div>
         ) : (
-          folders.map(([dir, items], i) => {
-            const name = dir ? folderName(dir) : "No project";
-            const isCollapsed = collapsed.has(dir) && !q;
-            const anyRunning = items.some((c) => busyIds.includes(c.id));
-            return (
-              <div key={dir || "-"} role="group" aria-label={name} className={cn("flex shrink-0 flex-col", mobile ? "gap-0.5" : "gap-[3px]", i === 0 && starred.length > 0 && "mt-2")}>
-                {/* opencode's project row: 28px, 13px muted (base on hover) with the project's avatar, the hidden count
-                    when collapsed, and a hover-revealed new-session button. */}
-                <div
-                  className={cn(
-                    "group/fh relative flex shrink-0 items-center rounded-[6px] pe-1 hover:bg-accent has-[:focus-visible]:bg-accent",
-                    mobile ? "h-10" : "h-7",
-                  )}
+          <div role="group" aria-label={view === "activity" ? "Activity" : "Projects"} className={cn("flex shrink-0 flex-col", view === "activity" ? "gap-[3px]" : "gap-4", starred.length > 0 && "mt-3")}>
+            {/* Orca's section header: title, then activity (bell), list options, add project and new session. */}
+            <div className={cn("-mb-1 flex shrink-0 items-center gap-1 ps-2 pe-0.5", mobile ? "h-9" : "h-7")}>
+              <span className={cn("min-w-0 flex-1 truncate font-medium leading-4 text-faint", mobile ? "text-[13px]" : "text-[12px]")}>
+                {view === "activity" ? "Activity" : "Projects"}
+              </span>
+              <Hint label={view === "activity" ? "Show projects" : "Show activity"}>
+                <IconButton
+                  size="normal"
+                  aria-label={view === "activity" ? "Show projects" : "Show activity"}
+                  aria-pressed={view === "activity"}
+                  onClick={() => setView((v) => (v === "activity" ? "projects" : "activity"))}
+                  className={cn(mobile && "size-8")}
                 >
-                  <button
-                    type="button"
-                    title={dir || undefined}
-                    aria-expanded={!isCollapsed}
-                    onClick={() =>
-                      setCollapsed((s) => {
-                        const n = new Set(s);
-                        if (n.has(dir)) n.delete(dir);
-                        else n.add(dir);
-                        return n;
-                      })
-                    }
-                    className={cn(
-                      "flex h-full min-w-0 flex-1 cursor-default items-center gap-2 rounded-[6px] px-2 text-left leading-4 font-normal text-muted-foreground outline-none group-hover/fh:text-foreground focus-visible:text-foreground",
-                      mobile ? "text-[14px]" : "text-[13px]",
-                    )}
-                  >
-                    <span className="flex size-4 shrink-0 items-center justify-center">
-                      {dir ? <ProjectAvatar name={name} /> : <Icon name="outline-dots" className="text-icon-muted" />}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate" dir="auto">
-                      {name}
-                    </span>
-                    {isCollapsed && anyRunning && <span className="oc-activity shrink-0" />}
-                  </button>
-                  <span className="relative flex size-5 shrink-0 items-center justify-center">
-                    {isCollapsed && (
-                      <span
+                  <Bell className="size-4" strokeWidth={2} />
+                </IconButton>
+              </Hint>
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <IconButton size="normal" aria-label="List options" title="List options" className={cn(mobile && "size-8")}>
+                      <SlidersHorizontal className="size-4" strokeWidth={2} />
+                    </IconButton>
+                  }
+                />
+                <DropdownMenuContent align="end" className="w-52">
+                  <DropdownMenuGroup>
+                    <DropdownMenuLabel>Sort projects</DropdownMenuLabel>
+                    <DropdownMenuRadioGroup value={sort} onValueChange={(v) => setSort(v === "name" || v === "custom" ? v : "recent")}>
+                      <DropdownMenuRadioItem value="recent">Recent activity</DropdownMenuRadioItem>
+                      <DropdownMenuRadioItem value="name">Name</DropdownMenuRadioItem>
+                      <DropdownMenuRadioItem value="custom">Custom (drag to reorder)</DropdownMenuRadioItem>
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuGroup>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuCheckboxItem checked={showEmpty} onCheckedChange={(v) => setShowEmpty(!!v)}>
+                    Show empty projects
+                  </DropdownMenuCheckboxItem>
+                  <DropdownMenuCheckboxItem checked={view === "activity"} onCheckedChange={(v) => setView(v ? "activity" : "projects")}>
+                    Activity view
+                  </DropdownMenuCheckboxItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+              {onAddProject && (
+                <AddProjectMenu
+                  onPick={onAddProject}
+                  trigger={
+                    <IconButton size="normal" aria-label="Add project" title="Add project" className={cn(mobile && "size-8")}>
+                      <FolderPlus className="size-4" strokeWidth={2} />
+                    </IconButton>
+                  }
+                />
+              )}
+              <Hint label="New session">
+                <IconButton size="normal" aria-label="New session" disabled={busy} onClick={() => (onNewWorkspace ? onNewWorkspace("") : onNew())} className={cn(mobile && "size-8")}>
+                  <Plus className="size-4" strokeWidth={2} />
+                </IconButton>
+              </Hint>
+            </div>
+
+            {view === "activity"
+              ? activity.map((c) => row(c))
+              : projects.map((p) => {
+                  const name = p.dir ? folderName(p.dir) : "No project";
+                  const isCollapsed = collapsed.has(p.dir) && !q;
+                  const anyRunning = p.checkouts.some((co) => co.items.some((c) => busyIds.includes(c.id)));
+                  const header = (
+                    // Project row: 28px, avatar and bold name; hover reveals the chevron, new session and ⋯ menu.
+                    <div
+                      {...(p.dir ? dragProps("project", p.dir, p.dir) : {})}
+                      className={cn(
+                        "group/fh relative flex shrink-0 items-center rounded-[8px] pe-1 hover:bg-accent has-[:focus-visible]:bg-accent has-[[data-popup-open]]:bg-accent",
+                        mobile ? "h-10" : "h-8",
+                        drag?.id === p.dir && drag.kind === "project" && "opacity-40",
+                      )}
+                    >
+                      {p.dir && dropLine(p.dir)}
+                      <button
+                        type="button"
+                        title={p.dir || undefined}
+                        aria-expanded={!isCollapsed}
+                        onClick={() =>
+                          setCollapsed((s) => {
+                            const n = new Set(s);
+                            if (n.has(p.dir)) n.delete(p.dir);
+                            else n.add(p.dir);
+                            return n;
+                          })
+                        }
                         className={cn(
-                          "text-[11px] leading-4 text-faint tabular-nums",
-                          dir && onNewInFolder && !mobile && "group-hover/fh:invisible group-has-[:focus-visible]/fh:invisible",
+                          "flex h-full min-w-0 flex-1 cursor-default items-center gap-2 rounded-[8px] px-2 text-left leading-4 font-normal text-foreground outline-none",
+                          mobile ? "text-[15px]" : "text-[14px]",
                         )}
                       >
-                        {items.length}
-                      </span>
-                    )}
-                    {dir && onNewInFolder && (
-                      <span className={cn("absolute inset-0 flex items-center justify-center", !mobile && "opacity-0 group-hover/fh:opacity-100 focus-within:opacity-100")}>
-                        <Hint label={`New session in ${name}`}>
-                          <IconButton
-                            size="small"
-                            aria-label={`New session in ${name}`}
-                            disabled={busy}
-                            onClick={() => onNewInFolder(dir)}
-                            className={cn(mobile && "size-8")}
-                          >
-                            <Icon name="edit" />
-                          </IconButton>
-                        </Hint>
-                      </span>
-                    )}
-                  </span>
-                </div>
-                {!isCollapsed && items.map((c) => row(c, true))}
-              </div>
-            );
-          })
+                        <span className="flex size-4 shrink-0 items-center justify-center">
+                          {p.dir ? <ProjectAvatar name={name} /> : <FolderX className="size-3.5 text-icon-muted" strokeWidth={2.25} />}
+                        </span>
+                        <span className="min-w-0 truncate" dir="auto">
+                          {name}
+                        </span>
+                        <ChevronDown
+                          aria-hidden
+                          className={cn(
+                            "size-3 shrink-0 text-icon-muted transition-transform",
+                            isCollapsed && "-rotate-90",
+                            !mobile && !isCollapsed && "opacity-0 group-hover/fh:opacity-100",
+                          )}
+                          strokeWidth={2.25}
+                        />
+                        <span className="flex-1" />
+                        {isCollapsed && anyRunning && <span className="oc-activity shrink-0" />}
+                        {isCollapsed && p.count > 0 && (
+                          <span className={cn("text-[11px] font-normal leading-4 text-faint tabular-nums", p.dir && !mobile && "group-hover/fh:hidden group-has-[[data-popup-open]]/fh:hidden")}>
+                            {p.count}
+                          </span>
+                        )}
+                      </button>
+                      {p.dir && (
+                        <span
+                          className={cn(
+                            "flex shrink-0 items-center gap-0.5",
+                            !mobile && "hidden group-hover/fh:flex group-has-[:focus-visible]/fh:flex group-has-[[data-popup-open]]/fh:flex",
+                          )}
+                        >
+                          {onNewInFolder && (
+                            <Hint label={`New session in ${name}`}>
+                              <IconButton size="small" aria-label={`New session in ${name}`} disabled={busy} onClick={() => onNewInFolder(p.dir)} className={cn(mobile && "size-8")}>
+                                <Plus className="size-3.5" strokeWidth={2.25} />
+                              </IconButton>
+                            </Hint>
+                          )}
+                          <DropdownMenu>
+                            <DropdownMenuTrigger
+                              render={
+                                <IconButton size="small" aria-label={`${name} options`} className={cn(mobile && "size-8")}>
+                                  <Icon name="outline-dots" size={14} />
+                                </IconButton>
+                              }
+                            />
+                            <DropdownMenuContent align="end" className="min-w-48">
+                              {projectMenu(p.dir)}
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        </span>
+                      )}
+                    </div>
+                  );
+                  return (
+                    <div key={p.dir || "-"} role="group" aria-label={name} className="flex shrink-0 flex-col gap-0.5">
+                      {p.dir ? <ContextMenu menu={projectMenu(p.dir)}>{header}</ContextMenu> : header}
+                      {/* Sessions sit directly under their project (newest first); branch / worktree cards are off for now. */}
+                      {!isCollapsed && (
+                        <div className="flex flex-col gap-0.5 ps-4">
+                          {orderSessions(
+                            p.dir,
+                            p.checkouts.flatMap((co) => co.items),
+                          ).map((c) => row(c, 2, p.dir))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+          </div>
         )}
         {ordered.length === 0 && <p className="px-2 py-2 text-[13px] leading-4 text-faint">{q ? "No sessions found" : "No sessions yet"}</p>}
       </div>

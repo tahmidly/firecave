@@ -1,5 +1,7 @@
 "use client";
 
+import { Globe } from "lucide-react";
+
 import { useMemo, useRef, useState, type JSX, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { Conversation, AppMode } from "@/shared/types";
 import type { ProjectSummary } from "@/components/ProjectsPage";
@@ -26,6 +28,7 @@ interface Props {
   onNewSession: () => void;
   onOpenProject: (dir: string) => void;
   onNewProject?: () => void;
+  onCloneProject?: () => void;
   onOpenFolder?: () => void;
   /** opencode's utility links under the projects column */
   onOpenSettings?: () => void;
@@ -124,7 +127,7 @@ function moveFocus(e: ReactKeyboardEvent<HTMLElement>, root: HTMLElement | null,
 }
 
 export function HomePage(props: Props): JSX.Element {
-  const { mode, sessions, projects, busyIds, onOpenSession, onNewSession, onOpenProject, onNewProject, onOpenFolder, onOpenSettings, onOpenHelp, onRevealProject, onRemoveProject, onOpenInBackground, onRename, onDelete, mobile } = props;
+  const { mode, sessions, projects, busyIds, onOpenSession, onNewSession, onOpenProject, onNewProject, onCloneProject, onOpenFolder, onOpenSettings, onOpenHelp, onRevealProject, onRemoveProject, onOpenInBackground, onRename, onDelete, mobile } = props;
   const [deleting, setDeleting] = useState<Conversation | null>(null);
   const code = mode === "code";
   const [query, setQuery] = useState("");
@@ -156,7 +159,7 @@ export function HomePage(props: Props): JSX.Element {
   const selected = code && picked ? (projects.find((p) => pathKey(p.dir) === pathKey(picked)) ?? null) : null;
 
   const withMessages = useMemo(
-    () => sessions.filter((c) => c.messages.length > 0).sort((a, b) => b.updatedAt - a.updatedAt),
+    () => sessions.filter((c) => c.messages.length > 0 || !!c.agent).sort((a, b) => b.updatedAt - a.updatedAt),
     [sessions],
   );
 
@@ -184,7 +187,7 @@ export function HomePage(props: Props): JSX.Element {
         selected={selected}
         mobile={mobile}
         onPick={pick}
-        onNewProject={onNewProject}
+        onNewProject={onNewProject} onCloneProject={onCloneProject}
         onOpenFolder={onOpenFolder}
       />
     ) : null;
@@ -204,7 +207,7 @@ export function HomePage(props: Props): JSX.Element {
               selected={selected}
               onPick={pick}
               onOpenProject={onOpenProject}
-              onNewProject={onNewProject}
+              onNewProject={onNewProject} onCloneProject={onCloneProject}
               onOpenFolder={onOpenFolder}
               onOpenSettings={onOpenSettings}
               onOpenHelp={onOpenHelp}
@@ -498,7 +501,7 @@ function SessionRow({
         <span
           dir="auto"
           className={cn(
-            "min-w-0 truncate font-medium text-foreground",
+            "min-w-0 truncate font-normal text-foreground",
             stacked && "text-[13px] leading-4",
             !stacked && (projectName ? "max-w-[min(70%,480px)] flex-[0_1_auto]" : "flex-[1_1_auto]"),
           )}
@@ -583,12 +586,14 @@ function Landing({
   mobile,
   onNewSession,
   onNewProject,
+  onCloneProject,
   onOpenFolder,
 }: {
   code: boolean;
   mobile?: boolean;
   onNewSession: () => void;
   onNewProject?: () => void;
+  onCloneProject?: () => void;
   onOpenFolder?: () => void;
 }) {
   return (
@@ -599,7 +604,7 @@ function Landing({
         New session
       </Btn>
       <p className="max-w-[320px] text-[13px] leading-5 font-normal text-muted-foreground">
-        {code ? "Start coding with Claude in a folder on this machine." : "Start a conversation with Claude."}
+        {code ? "Start coding with your agent in a folder on this machine." : "Start a conversation with your agent."}
       </p>
       {code && (onOpenFolder || onNewProject) && (
         <div className="flex flex-wrap items-center justify-center gap-1">
@@ -613,6 +618,12 @@ function Landing({
             <Btn variant="ghost-muted" onClick={onNewProject} className={cn(mobile && "h-10 max-md:h-10")}>
               <Icon name="workspace-new" className="text-icon-muted" />
               New project
+            </Btn>
+          )}
+          {onCloneProject && (
+            <Btn variant="ghost-muted" onClick={onCloneProject} className={cn(mobile && "h-10 max-md:h-10")}>
+              <Globe className="size-4 text-icon-muted" />
+              Clone repo
             </Btn>
           )}
         </div>
@@ -648,6 +659,7 @@ function ProjectsColumn({
   onPick,
   onOpenProject,
   onNewProject,
+  onCloneProject,
   onOpenFolder,
   onOpenSettings,
   onOpenHelp,
@@ -661,11 +673,12 @@ function ProjectsColumn({
   onPick: (dir: string | null) => void;
   onOpenProject: (dir: string) => void;
   onNewProject?: () => void;
+  onCloneProject?: () => void;
   onOpenFolder?: () => void;
   onOpenSettings?: () => void;
   onOpenHelp?: () => void;
 }) {
-  const hasActions = !!(onNewProject || onOpenFolder);
+  const hasActions = !!(onNewProject || onCloneProject || onOpenFolder);
   return (
     <aside
       aria-label="Projects"
@@ -686,7 +699,7 @@ function ProjectsColumn({
               <Icon name="folder-add-left" />
             </DropdownMenuTrigger>
             <MenuSurface className="min-w-44">
-              <ProjectActionItems onNewProject={onNewProject} onOpenFolder={onOpenFolder} />
+              <ProjectActionItems onNewProject={onNewProject} onCloneProject={onCloneProject} onOpenFolder={onOpenFolder} />
             </MenuSurface>
           </DropdownMenu>
         )}
@@ -811,13 +824,29 @@ function ProjectRow({
   );
 }
 
-function ProjectActionItems({ onNewProject, onOpenFolder, mobile }: { onNewProject?: () => void; onOpenFolder?: () => void; mobile?: boolean }) {
+function ProjectActionItems({
+  onNewProject,
+  onCloneProject,
+  onOpenFolder,
+  mobile,
+}: {
+  onNewProject?: () => void;
+  onCloneProject?: () => void;
+  onOpenFolder?: () => void;
+  mobile?: boolean;
+}) {
   return (
     <>
       {onNewProject && (
         <DropdownMenuItem className={cn(mobile && "min-h-10")} onClick={onNewProject}>
           <Icon name="workspace-new" className="text-muted-foreground" />
           New project…
+        </DropdownMenuItem>
+      )}
+      {onCloneProject && (
+        <DropdownMenuItem className={cn(mobile && "min-h-10")} onClick={onCloneProject}>
+          <Globe className="size-4 text-muted-foreground" />
+          Clone from URL…
         </DropdownMenuItem>
       )}
       {onOpenFolder && (
@@ -837,6 +866,7 @@ function ProjectScope({
   mobile,
   onPick,
   onNewProject,
+  onCloneProject,
   onOpenFolder,
 }: {
   projects: ProjectSummary[];
@@ -844,6 +874,7 @@ function ProjectScope({
   mobile?: boolean;
   onPick: (dir: string | null) => void;
   onNewProject?: () => void;
+  onCloneProject?: () => void;
   onOpenFolder?: () => void;
 }) {
   const label = selected ? folderName(selected.dir) : "All projects";
@@ -883,7 +914,7 @@ function ProjectScope({
         {(onNewProject || onOpenFolder) && (
           <>
             <DropdownMenuSeparator />
-            <ProjectActionItems onNewProject={onNewProject} onOpenFolder={onOpenFolder} mobile={mobile} />
+            <ProjectActionItems onNewProject={onNewProject} onCloneProject={onCloneProject} onOpenFolder={onOpenFolder} mobile={mobile} />
           </>
         )}
       </MenuSurface>

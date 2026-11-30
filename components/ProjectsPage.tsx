@@ -1,5 +1,7 @@
 "use client";
 
+import { Globe } from "lucide-react";
+
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/Icon";
 import { DropdownMenu, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -22,6 +24,7 @@ interface Props {
   onOpen: (dir: string) => void;
   /** Desktop only: "New project" primary button */
   onNewProject?: () => void;
+  onCloneProject?: () => void;
   /** Desktop only: "Open folder" secondary button */
   onOpenFolder?: () => void;
   /** Desktop only: "Open in Explorer/Finder" menu item */
@@ -53,14 +56,20 @@ function relativeTime(ts: number, now = Date.now()): string {
 
 const isMac = () => typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
 
-function Actions({ onNewProject, onOpenFolder, mobile }: Pick<Props, "onNewProject" | "onOpenFolder" | "mobile">) {
-  if (!onNewProject && !onOpenFolder) return null;
+function Actions({ onNewProject, onCloneProject, onOpenFolder, mobile }: Pick<Props, "onNewProject" | "onCloneProject" | "onOpenFolder" | "mobile">) {
+  if (!onNewProject && !onOpenFolder && !onCloneProject) return null;
   return (
     <>
       {onOpenFolder && (
         <Btn variant="ghost" onClick={onOpenFolder} className={cn(mobile && "h-10")}>
           <Icon name="folder-add-left" className="text-muted-foreground" />
           Open folder
+        </Btn>
+      )}
+      {onCloneProject && (
+        <Btn variant="ghost" onClick={onCloneProject} className={cn(mobile && "h-10")}>
+          <Globe className="size-4 text-muted-foreground" />
+          Clone repo
         </Btn>
       )}
       {onNewProject && (
@@ -173,7 +182,7 @@ function ProjectCard({ p, onOpen, onReveal, onRemove, mobile }: { p: ProjectSumm
  * Projects page (claude.ai's Projects grid in opencode dress): header with actions, a search field and Recent / Name
  * sort, then a grid of project cards. Clicking a card starts a new session in that project. Escape closes the page.
  */
-export function ProjectsPage({ projects, onOpen, onNewProject, onOpenFolder, onReveal, onRemove, onBack, mobile }: Props) {
+export function ProjectsPage({ projects, onOpen, onNewProject, onCloneProject, onOpenFolder, onReveal, onRemove, onBack, mobile }: Props) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<Sort>("recent");
   const root = useRef<HTMLDivElement>(null);
@@ -220,7 +229,7 @@ export function ProjectsPage({ projects, onOpen, onNewProject, onOpenFolder, onR
           <h1 className={cn("min-w-0 flex-1 truncate font-semibold text-foreground", mobile ? "text-[17px] leading-6" : "text-[20px] leading-7")}>Projects</h1>
           {!mobile && projects.length > 0 && (
             <div className="flex shrink-0 items-center gap-2">
-              <Actions onNewProject={onNewProject} onOpenFolder={onOpenFolder} />
+              <Actions onNewProject={onNewProject} onCloneProject={onCloneProject} onOpenFolder={onOpenFolder} />
             </div>
           )}
         </div>
@@ -236,7 +245,7 @@ export function ProjectsPage({ projects, onOpen, onNewProject, onOpenFolder, onR
             </div>
             {hasActions && (
               <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
-                <Actions onNewProject={onNewProject} onOpenFolder={onOpenFolder} mobile={mobile} />
+                <Actions onNewProject={onNewProject} onCloneProject={onCloneProject} onOpenFolder={onOpenFolder} mobile={mobile} />
               </div>
             )}
           </div>
@@ -244,7 +253,7 @@ export function ProjectsPage({ projects, onOpen, onNewProject, onOpenFolder, onR
           <>
             {mobile && hasActions && (
               <div className="mt-3 flex items-center gap-2 [&>button]:flex-1">
-                <Actions onNewProject={onNewProject} onOpenFolder={onOpenFolder} mobile />
+                <Actions onNewProject={onNewProject} onCloneProject={onCloneProject} onOpenFolder={onOpenFolder} mobile />
               </div>
             )}
 

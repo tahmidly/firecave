@@ -62,7 +62,7 @@ export function SettingsModal({ settings, status, theme, onTheme, onChange, onCl
                 />
               </Row>
               <Row title="Permission mode" description="When Claude is blocked, an Allow / Deny card appears in the chat.">
-                <Select label="Permission mode" value={settings.permissionMode || "acceptEdits"} options={PERMISSION_MODES.map((m) => ({ id: m.id, label: m.label }))} onChange={(v) => onChange("permissionMode", v)} />
+                <Select label="Permission mode" value={settings.permissionMode || "auto"} options={PERMISSION_MODES.map((m) => ({ id: m.id, label: m.label }))} onChange={(v) => onChange("permissionMode", v)} />
               </Row>
               <Row title="Default project folder" description={settings.defaultDir ? <span className="break-all font-mono text-[12px]">{settings.defaultDir}</span> : "None"}>
                 {settings.defaultDir && (

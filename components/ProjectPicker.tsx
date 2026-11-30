@@ -46,7 +46,7 @@ export function ProjectPicker({ cwd, recent, onPick, onBrowse, onNone, mobile = 
                 <DropdownMenuItem key={r} className={item} onClick={() => onPick(r)}>
                   <ProjectAvatar name={base(r)} />
                   <span className="min-w-0 flex-1 truncate">{base(r)}</span>
-                  <span className="max-w-32 truncate text-[11px] text-faint">{r}</span>
+                  <span className="max-w-32 truncate text-[11px] text-muted-foreground">{r}</span>
                 </DropdownMenuItem>
               ))}
             </DropdownMenuGroup>

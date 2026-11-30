@@ -200,7 +200,9 @@ const CACHE_MS = 60_000;
 function searchDirs(): string[] {
   const home = os.homedir();
   const env = process.env;
-  const fromPath = (env.PATH ?? env.Path ?? "").split(path.delimiter);
+  // A project's node_modules/.bin (on PATH under npm scripts / npx) holds unrelated tools with agent-like names
+  // (e.g. the `cn` class-name helper vs Continue's `cn`): only global installs count.
+  const fromPath = (env.PATH ?? env.Path ?? "").split(path.delimiter).filter((d) => !/[\\/]node_modules[\\/]\.bin[\\/]?$/i.test(d));
   const extra = WIN
     ? [
         env.APPDATA && path.join(env.APPDATA, "npm"),
@@ -344,6 +346,8 @@ async function detect(def: AgentDef, dirs: string[]): Promise<AgentInfo> {
   };
   for (const bin of def.bins) {
     const file = which(bin, dirs);
+    // VS Code ships a `copilot` shim that only offers to install the real Copilot CLI: that is not an install.
+    if (file && /[\\/]copilot-shim[\\/]/i.test(file)) continue;
     if (!file) continue;
     const l = launchFor(file);
     if (def.check && def.check.bin === bin) {
@@ -378,4 +382,20 @@ export function agentsStatus(refresh = false): Promise<AgentInfo[]> {
 
 function stub(d: AgentDef): AgentInfo {
   return { id: d.id, name: d.name, installed: false, recommended: d.recommended, chat: d.chat, terminal: d.terminal, usable: !!d.usable, homepage: d.homepage, install: (WIN && d.installWin) || d.install };
+}
+
+/**
+ * The command line to type into a shell to start a detected agent, or null when it isn't installed.
+ * Uses the bare command name (the login shell's PATH finds it), so .cmd shims and scripts work in any shell.
+ */
+export async function agentLaunchLine(id: unknown): Promise<string | null> {
+  if (typeof id !== "string") return null;
+  const def = CATALOG.find((d) => d.id === id);
+  if (!def) return null;
+  const info = (await agentsStatus()).find((a) => a.id === id);
+  if (!info?.installed || !info.path) return null;
+  const bin = path.basename(info.path).replace(/\.(exe|cmd|bat|ps1)$/i, "");
+  if (!/^[\w.-]+$/.test(bin)) return null;
+  // Rovo Dev lives inside the Atlassian CLI.
+  return bin === "acli" ? "acli rovodev run" : bin;
 }

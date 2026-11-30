@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import type { ChatMessage, ToolCall } from "@/shared/types";
 import { CopyButton } from "@/components/CopyButton";
-import { Icon } from "@/components/Icon";
+import { RotateCcw, Image as ImageIcon } from "lucide-react";
 import { Markdown } from "@/components/Markdown";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ContextGroup, ToolCard, isContextTool } from "./ToolCard";
@@ -32,18 +32,18 @@ function groupTools(tools: ToolCall[]): (ToolCall | ToolCall[])[] {
   return out.map((x) => (Array.isArray(x) && x.length === 1 ? x[0] : x));
 }
 
-/** The faint "Thinking" / "Working" line with opencode's radar spinner. */
+/** The faint "Thinking" / "Working" line: Orca's working row, a small spinner and a shimmering label. */
 function Activity({ label }: { label: string }) {
   return (
-    <div className="flex min-h-5 items-center gap-2 text-[14px] font-[530] leading-5 text-faint">
+    <div className="flex min-h-6.5 items-center gap-2 text-[14px] leading-5 text-[var(--chat-foreground-faint)]">
       <Spinner />
       <span className="oc-shimmer">{label}</span>
     </div>
   );
 }
 
-/** opencode's small ghost-muted IconButton (20px, 14px glyph) for the copy/retry actions under messages. */
-const ACTION = "h-5 min-w-5 rounded-[4px] px-0 text-icon-muted hover:text-icon active:bg-pressed";
+/** Orca's message actions: 24px ghost squares in the faint chat colour (copy, retry). */
+const ACTION = "h-6 min-w-6 rounded-md px-0";
 
 function ActionButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
   return (
@@ -54,7 +54,7 @@ function ActionButton({ label, onClick, children }: { label: string; onClick: ()
             type="button"
             onClick={onClick}
             aria-label={label}
-            className="flex size-5 items-center justify-center rounded-[4px] text-icon-muted outline-none pointer-coarse:size-9 transition-colors hover:bg-accent hover:text-icon active:bg-pressed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            className="flex size-6 items-center justify-center rounded-md text-[var(--chat-foreground-faint)] outline-none pointer-coarse:size-9 transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring"
           />
         }
       >
@@ -65,17 +65,41 @@ function ActionButton({ label, onClick, children }: { label: string; onClick: ()
   );
 }
 
-/** opencode-style turn: the user's prompt in a soft bubble on the right, the reply as plain prose with compact tool rows. */
+/** Orca-style turn: the user's prompt in a bordered bubble on the right, the reply as plain prose with tool lines. */
 export function Message({ message: m, isLast, running, onRegenerate, onAllow, onReject }: Props) {
   if (m.role === "user") {
     return (
-      <div className="oc-reveal-host flex w-full flex-col items-end">
-        <div className="ms-auto flex w-fit max-w-[min(82%,64ch)] flex-col items-end max-md:max-w-[85%]">
-          <div className="inline-block select-text overflow-hidden whitespace-pre-wrap break-words rounded-[10px] bg-layer-2 px-3 py-2 text-[14px] leading-[150%] text-foreground [unicode-bidi:plaintext] max-md:[overflow-wrap:anywhere] max-md:rounded-2xl max-md:px-3.5 max-md:py-2.5 max-md:text-[15px]">
-            {m.text}
+      <div className="oc-reveal-host flex w-full flex-col items-end gap-0.5">
+        <div className="ms-auto flex w-fit min-w-0 max-w-[80%] flex-col items-end gap-1.5 max-md:max-w-[85%]">
+          {m.images && m.images.length > 0 && (
+            <div className="flex flex-wrap justify-end gap-1.5">
+              {m.images.map((src, i) => (
+                <a key={i} href={src} target="_blank" rel="noreferrer" className="group/img relative block overflow-hidden rounded-[10px] shadow-[inset_0_0_0_0.5px_var(--border-muted)]" title={`Image #${i + 1}`}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={src} alt={`Image #${i + 1}`} className="block max-h-40 max-w-[220px] object-cover" />
+                  <span className="absolute bottom-1 left-1 rounded-[4px] bg-black/60 px-1 text-[10px] font-medium leading-4 text-white">Image #{i + 1}</span>
+                </a>
+              ))}
+            </div>
+          )}
+          {m.text && (
+          <div className="inline-block min-w-0 select-text overflow-hidden whitespace-pre-wrap break-words rounded-xl border border-[var(--chat-user-border)] bg-[var(--chat-user-surface)] px-3.5 py-2.5 text-[14px] leading-relaxed text-[var(--chat-foreground-strong)] [unicode-bidi:plaintext] max-md:[overflow-wrap:anywhere] max-md:text-[15px]">
+            {m.images?.length
+              ? m.text.split(/(\[Image #\d+\])/).map((part, i) =>
+                  i % 2 === 1 ? (
+                    <span key={i} className="mx-px inline-flex items-center gap-1 rounded-[5px] border border-[var(--border-strong)] bg-secondary px-1.5 align-baseline text-[12px] leading-[18px] text-muted-foreground">
+                      <ImageIcon className="size-3 shrink-0" aria-hidden />
+                      {part.slice(1, -1)}
+                    </span>
+                  ) : (
+                    part
+                  ),
+                )
+              : m.text}
           </div>
+          )}
         </div>
-        <div className="oc-reveal mt-2 flex h-5 items-center justify-end gap-2 pointer-coarse:mt-1 pointer-coarse:h-9">
+        <div className="oc-reveal flex h-6 items-center justify-end gap-1 pointer-coarse:h-9">
           <CopyButton text={m.text} className={ACTION} />
         </div>
       </div>
@@ -87,9 +111,9 @@ export function Message({ message: m, isLast, running, onRegenerate, onAllow, on
   const canAct = !running;
 
   return (
-    <div className="oc-reveal-host flex w-full min-w-0 flex-col">
+    <div className="oc-reveal-host flex w-full min-w-0 flex-col text-[14px] leading-relaxed text-[var(--chat-foreground)]">
       {items.length > 0 && (
-        <div className="flex flex-col">
+        <div className="flex flex-col gap-px">
           {items.map((x) =>
             Array.isArray(x) ? (
               <ContextGroup key={x[0].id} tools={x} running={streaming} canAct={canAct} onAllow={onAllow} onReject={onReject} />
@@ -101,7 +125,7 @@ export function Message({ message: m, isLast, running, onRegenerate, onAllow, on
       )}
 
       {m.text ? (
-        <div className={items.length ? "mt-6" : undefined}>
+        <div className={items.length ? "mt-3" : undefined}>
           <Markdown>{m.text}</Markdown>
         </div>
       ) : streaming ? (
@@ -118,11 +142,11 @@ export function Message({ message: m, isLast, running, onRegenerate, onAllow, on
 
       {/* opencode keeps the latest reply's actions shown; earlier replies reveal theirs on hover. */}
       {m.text && !streaming && (
-        <div className={`${isLast ? "" : "oc-reveal "}-ml-0.5 mt-2 flex h-5 items-center gap-1 pointer-coarse:-ml-2 pointer-coarse:mt-1 pointer-coarse:h-9`}>
+        <div className={`${isLast ? "" : "oc-reveal "}-ml-1 mt-1.5 flex h-6 w-fit select-none items-center gap-0.5 pointer-coarse:-ml-2 pointer-coarse:mt-1 pointer-coarse:h-9`}>
           <CopyButton text={m.text} className={ACTION} />
           {isLast && (
             <ActionButton label="Retry" onClick={onRegenerate}>
-              <Icon name="refresh" size={14} />
+              <RotateCcw className="size-3.5" />
             </ActionButton>
           )}
         </div>

@@ -6,8 +6,9 @@ import { Icon } from "@/components/Icon";
 import { Switch } from "@/components/ui/switch";
 import { getApi } from "@/lib/transport";
 import { cn } from "@/lib/utils";
-import { IconBtn, List, Section, SettingsLink, Tag } from "@/components/settings-ui";
+import { IconBtn, List, Section, SettingsLink } from "@/components/settings-ui";
 import { AgentIcon } from "./agent-icons";
+import { IconTile, SettingsBadge } from "./badge";
 
 /** Without `agentsStatus` (e.g. a paired phone) the CLI providers stand in for the agent list. */
 function fromProviders(ps: ProviderStatus[]): AgentInfo[] {
@@ -93,26 +94,37 @@ function Capabilities({ a }: { a: AgentInfo }) {
   );
 }
 
-const rowCls = "flex min-h-11 items-center gap-2.5 border-b-[0.5px] border-border py-2 last:border-b-0";
+const rowCls = "-mx-2 flex min-h-12 flex-wrap items-center gap-3 rounded-md px-2 py-2.5 transition-colors hover:bg-accent";
 
 function InstalledRow({ a, on, loggedIn, onToggle }: { a: AgentInfo; on: boolean; loggedIn?: boolean; onToggle: (on: boolean) => void }) {
   const always = a.id === "claude";
   return (
     <div className={rowCls} title={a.path}>
-      <AgentIcon id={a.id} name={a.name} />
-      <span className="min-w-0 truncate text-[13px] font-medium text-foreground">{a.name}</span>
-      {a.version && <span className="shrink-0 text-[12px] text-faint max-[420px]:hidden">{a.version}</span>}
+      <IconTile>
+        <AgentIcon id={a.id} name={a.name} />
+      </IconTile>
+      <span className="flex min-w-0 flex-1 flex-col gap-1">
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="min-w-0 truncate text-[14px] leading-none font-medium text-foreground">{a.name}</span>
+          <SettingsBadge tone={a.usable ? "accent" : "neutral"}>{a.usable ? "Chat + terminal" : "Terminal"}</SettingsBadge>
+          {loggedIn === false && <SettingsBadge tone="warning">Sign in needed</SettingsBadge>}
+        </span>
+        {(a.version || a.path) && (
+          <span className="min-w-0 truncate font-mono text-[11px] leading-4 text-muted-foreground">
+            {[a.version && `v${a.version}`, a.path].filter(Boolean).join(" · ")}
+          </span>
+        )}
+      </span>
       <span className="ml-auto flex shrink-0 items-center gap-3">
         {a.usable ? (
           <>
-            {loggedIn === false && <span className="text-[12px] text-warning">Sign in needed</span>}
             <span title={always ? "Claude Code is always on" : "Show in the composer's model menu"} className="flex">
               <Switch aria-label={`Show ${a.name} in the model menu`} checked={always || on} disabled={always} onCheckedChange={(v) => onToggle(v)} />
             </span>
           </>
         ) : (
-          <span title="Firecave can't run this agent yet">
-            <Tag className="text-faint">Detected</Tag>
+          <span className="text-[12px] text-muted-foreground" title="Opens in a terminal tab in your project">
+            Runs in a terminal
           </span>
         )}
         <Capabilities a={a} />
@@ -140,9 +152,11 @@ function MissingRow({ a }: { a: AgentInfo }) {
   };
 
   return (
-    <div className="border-b-[0.5px] border-border last:border-b-0">
-      <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="group/row flex min-h-11 w-full items-center gap-2.5 py-2 text-left outline-none">
-        <AgentIcon id={a.id} name={a.name} />
+    <div className="-mx-2 rounded-md px-2 transition-colors hover:bg-accent/60">
+      <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="group/row flex min-h-11 w-full items-center gap-3 py-2 text-left outline-none">
+        <IconTile dim>
+          <AgentIcon id={a.id} name={a.name} />
+        </IconTile>
         <span className="truncate text-[13px] text-muted-foreground group-hover/row:text-foreground group-focus-visible/row:text-foreground">{a.name}</span>
         <span className="ml-auto flex shrink-0 items-center gap-3">
           <Icon
@@ -154,7 +168,7 @@ function MissingRow({ a }: { a: AgentInfo }) {
         </span>
       </button>
       {open && (
-        <div className="flex flex-col gap-2 pb-3 pl-[26px]">
+        <div className="flex flex-col gap-2 pb-3 pl-10">
           {a.install ? (
             <div className="flex items-center gap-1 rounded-[6px] bg-layer-2 py-1 pl-2.5 pr-1 shadow-[inset_0_0_0_0.5px_var(--border)]">
               <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-[12px] leading-5 text-foreground">{a.install}</code>

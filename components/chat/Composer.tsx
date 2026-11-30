@@ -19,14 +19,15 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import { useIsMobile, useIsTouch } from "@/lib/use-mobile";
 import { BottomSheet, SheetOption, SheetSection } from "./BottomSheet";
+import { ModelPicker } from "./ModelPicker";
 import "./chat.css";
 
 export const MODELS = [
   { id: "default", label: "Default", hint: "Your Claude Code default" },
-  { id: "fable", label: "Fable", hint: "Newest frontier model" },
-  { id: "opus", label: "Opus", hint: "Most capable" },
-  { id: "sonnet", label: "Sonnet", hint: "Fast and balanced" },
-  { id: "haiku", label: "Haiku", hint: "Quickest, lightest" },
+  { id: "fable", label: "Fable 5.2", hint: "For your toughest challenges" },
+  { id: "opus", label: "Opus 5.5", hint: "For complex work and everyday tasks" },
+  { id: "sonnet", label: "Sonnet 5.5", hint: "Most efficient for simpler tasks" },
+  { id: "haiku", label: "Haiku 5.5", hint: "Fastest for quick answers" },
 ];
 
 export const GEMINI_MODELS = [
@@ -42,15 +43,16 @@ export const PROVIDER_MODELS: Record<string, { name: string; models: { id: strin
 };
 
 export const EFFORTS = [
-  { id: "default", label: "Auto", hint: "Model decides" },
-  { id: "low", label: "Low", hint: "Fastest" },
-  { id: "medium", label: "Medium", hint: "" },
-  { id: "high", label: "High", hint: "" },
-  { id: "xhigh", label: "Extra high", hint: "" },
-  { id: "max", label: "Max", hint: "Deepest thinking" },
+  { id: "default", label: "Auto", short: "Auto", hint: "Model decides" },
+  { id: "low", label: "Low", short: "Low", hint: "Fastest" },
+  { id: "medium", label: "Medium", short: "Med", hint: "" },
+  { id: "high", label: "High", short: "High", hint: "" },
+  { id: "xhigh", label: "Extra high", short: "XHigh", hint: "" },
+  { id: "max", label: "Max", short: "Max", hint: "Deepest thinking" },
 ];
 
 export const PERMISSION_MODES = [
+  { id: "auto", label: "Auto", hint: "Edits and commands run on their own; risky actions ask" },
   { id: "acceptEdits", label: "Auto-accept edits", hint: "Ask before commands" },
   { id: "default", label: "Ask every time", hint: "Edits and commands" },
   { id: "plan", label: "Plan only", hint: "No changes made" },
@@ -91,6 +93,59 @@ interface Props {
   onSubagents?: (v: string) => void;
   /** Project switcher chip, shown in the toolbar after the model and effort (Code mode). */
   project?: React.ReactNode;
+  /** Claude Code fast mode for this session. */
+  fast?: boolean;
+  onFast?: (v: boolean) => void;
+  /** Why fast mode is unavailable (from the CLI), shown under the toggle. */
+  fastNote?: string;
+  /** Row under the input box (computer · project · branch). */
+  footer?: React.ReactNode;
+  /** Images attached to the next message (shown as thumbnails above the text). */
+  images?: ComposerImage[];
+  /** Add images: paste, drop, or "+" → Attach image. Unset = images not supported (e.g. not Claude Code). */
+  onAddImages?: (files: File[]) => Promise<number> | number | void;
+  onRemoveImage?: (id: string) => void;
+}
+
+/** An image waiting to be sent: a small preview for the thumbnail. */
+export interface ComposerImage {
+  id: string;
+  name: string;
+  preview: string;
+}
+
+/** "[Image #3]" in the text: the reference to the third attached image (split keeps it as its own part). */
+export const IMAGE_TOKEN = /(\[Image #\d+\])/;
+
+/** Image files out of a paste / drop / file picker. */
+const imageFiles = (list: FileList | File[] | null | undefined) => [...(list ?? [])].filter((f) => /^image\/(png|jpe?g|gif|webp)$/i.test(f.type));
+
+/** Orca's attachment strip: 56px thumbnails with a remove button and their "#n" (the number used in the message). */
+function ImageStrip({ images, onRemove }: { images: ComposerImage[]; onRemove?: (id: string) => void }) {
+  if (!images.length) return null;
+  return (
+    <div className="flex flex-col gap-2 px-3 pt-3">
+    <div className="flex flex-wrap gap-2">
+      {images.map((im, i) => (
+        <div key={im.id} className="group/img relative size-14 shrink-0 overflow-hidden rounded-[8px] bg-layer-1 shadow-[inset_0_0_0_0.5px_var(--border-muted)]" title={im.name}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={im.preview} alt={`Image #${i + 1}`} className="size-full object-cover" />
+          <span aria-hidden className="pointer-events-none absolute bottom-0.5 left-0.5 rounded-full bg-background/85 px-1 text-[10px] font-medium leading-4 text-foreground tabular-nums">#{i + 1}</span>
+          {onRemove && (
+            <button
+              type="button"
+              aria-label={`Remove image #${i + 1}`}
+              onClick={() => onRemove(im.id)}
+              className="absolute top-0.5 right-0.5 flex size-5 items-center justify-center rounded-full bg-background/90 text-foreground shadow-[0_0_0_0.5px_var(--border-strong)] outline-none hover:bg-background focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <Icon name="close" size={12} />
+            </button>
+          )}
+        </div>
+      ))}
+    </div>
+    </div>
+  );
 }
 
 
@@ -182,9 +237,10 @@ function LimitReadout({ limit, className }: { limit: Limit; className?: string }
   );
 }
 
-type AddKind = "attach" | "commands" | "context" | "shell";
+type AddKind = "image" | "attach" | "commands" | "context" | "shell";
 const ADD_ITEMS: { id: AddKind; icon: IconName; label: string; shortcut: string }[] = [
-  { id: "attach", icon: "photo", label: "Attach files", shortcut: "Ctrl U" },
+  { id: "image", icon: "photo", label: "Attach image", shortcut: "Ctrl V" },
+  { id: "attach", icon: "file-document", label: "Attach files", shortcut: "Ctrl U" },
   { id: "commands", icon: "prompt", label: "Commands", shortcut: "/" },
   { id: "context", icon: "file-document", label: "Context", shortcut: "@" },
   { id: "shell", icon: "terminal", label: "Shell", shortcut: "" },
@@ -205,10 +261,50 @@ function runAdd(kind: AddKind, p: Props, ta: HTMLTextAreaElement | null) {
   });
 }
 
-const addEnabled = (kind: AddKind, p: Props) => (kind === "attach" ? !!p.onAttach : kind === "shell" ? !!p.onShell : true);
+const addEnabled = (kind: AddKind, p: Props) => (kind === "image" ? !!p.onAddImages : kind === "attach" ? !!p.onAttach : kind === "shell" ? !!p.onShell : true);
 
 export function Composer(p: Props) {
   const ref = useRef<HTMLTextAreaElement>(null);
+  /** Hidden picker behind "+" → Attach image. */
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [dragging, setDragging] = useState(false);
+  const images = p.images ?? [];
+  const mirrorRef = useRef<HTMLDivElement>(null);
+
+  /** Attach images and put their "[Image #n]" pills at the caret (Orca puts the pill where you paste). */
+  async function addImages(files: File[]) {
+    if (!p.onAddImages) return;
+    const before = images.length;
+    const ta = ref.current;
+    const at = ta && document.activeElement === ta ? ta.selectionStart : p.value.length;
+    const added = Number((await p.onAddImages(files)) ?? 0);
+    if (!added) return;
+    const tokens = Array.from({ length: added }, (_, i) => `[Image #${before + i + 1}]`).join(" ");
+    const v = p.value;
+    const left = v.slice(0, at);
+    const right = v.slice(at);
+    const insert = `${left && !/\s$/.test(left) ? " " : ""}${tokens}${right.startsWith(" ") ? "" : " "}`;
+    p.onChange(left + insert + right);
+    requestAnimationFrame(() => {
+      ta?.focus();
+      const pos = left.length + insert.length;
+      ta?.setSelectionRange(pos, pos);
+    });
+  }
+
+  /** Remove an image: its pill leaves the text and the later images' pills renumber (#3 becomes #2). */
+  function removeImage(id: string) {
+    const n = images.findIndex((x) => x.id === id) + 1;
+    if (n > 0) {
+      const next = p.value
+        .split(`[Image #${n}]`)
+        .join("")
+        .replace(/ {2,}/g, " ")
+        .replace(/\[Image #(\d+)\]/g, (m, k: string) => (Number(k) > n ? `[Image #${Number(k) - 1}]` : m));
+      p.onChange(next.trimStart());
+    }
+    p.onRemoveImage?.(id);
+  }
   // Ctrl/Cmd+U: attach files (the "+" menu shortcut).
   const attach = p.onAttach;
   useEffect(() => {
@@ -241,7 +337,7 @@ export function Composer(p: Props) {
     return () => ro.disconnect();
   }, [p.value, maxHeight]);
 
-  const canSend = !p.disabled && !!p.value.trim();
+  const canSend = !p.disabled && (!!p.value.trim() || images.length > 0);
   /** Built-in CLIs have fixed model lists; API providers list the model ids the user entered. */
   const modelsFor = (id: ProviderId) => {
     if (PROVIDER_MODELS[id]) return PROVIDER_MODELS[id];
@@ -285,11 +381,71 @@ export function Composer(p: Props) {
             ref.current?.focus();
           }
         }}
+        onDragOver={(e) => {
+          if (!p.onAddImages || ![...e.dataTransfer.items].some((it) => it.kind === "file" && it.type.startsWith("image/"))) return;
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+        }}
+        onDrop={(e) => {
+          setDragging(false);
+          const files = imageFiles(e.dataTransfer.files);
+          if (!p.onAddImages || !files.length) return;
+          e.preventDefault();
+          void addImages(files);
+        }}
       >
+        {dragging && (
+          <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-[inherit] bg-background/85 text-[13px] text-muted-foreground shadow-[inset_0_0_0_1.5px_var(--primary)]">
+            Drop images to attach
+          </div>
+        )}
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/png,image/jpeg,image/gif,image/webp"
+          multiple
+          hidden
+          onChange={(e) => {
+            const files = imageFiles(e.target.files);
+            if (files.length) void addImages(files);
+            e.target.value = "";
+          }}
+        />
+        <ImageStrip images={images} onRemove={p.onRemoveImage ? removeImage : undefined} />
+        {/* Image references live in the text, like Orca's pills: "[Image #n]" tokens, painted as pills by a mirror
+            layer behind the (transparent) textarea, so they can be typed around, moved or deleted like words. */}
+        <div className="relative">
+        <div
+          ref={mirrorRef}
+          aria-hidden
+          className="pointer-events-none absolute inset-0 overflow-hidden pb-2 pe-3 ps-4 pt-4 text-[13px] font-[440] leading-5 whitespace-pre-wrap break-words text-transparent"
+        >
+          {p.value.split(IMAGE_TOKEN).map((part, i) =>
+            i % 2 === 1 ? (
+              <span key={i} className="rounded-[5px] bg-secondary shadow-[0_0_0_2px_var(--secondary),0_0_0_2.5px_var(--border-strong)]">
+                {part}
+              </span>
+            ) : (
+              <span key={i}>{part}</span>
+            ),
+          )}
+        </div>
         <textarea
           ref={ref}
           value={p.value}
           onChange={(e) => p.onChange(e.target.value)}
+          onScroll={(e) => {
+            if (mirrorRef.current) mirrorRef.current.scrollTop = e.currentTarget.scrollTop;
+          }}
+          onPaste={(e) => {
+            const files = imageFiles(e.clipboardData?.files);
+            if (!p.onAddImages || !files.length) return;
+            e.preventDefault();
+            void addImages(files);
+          }}
           onKeyDown={(e) => {
             // On touch devices Enter is a newline (the soft keyboard has no Shift+Enter); send with the button.
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !touch) {
@@ -302,6 +458,7 @@ export function Composer(p: Props) {
           placeholder={p.placeholder ?? PLACEHOLDER}
           className="relative z-10 block max-h-60 min-h-11 w-full resize-none bg-transparent pb-2 pe-3 ps-4 pt-4 text-[13px] font-[440] leading-5 text-foreground outline-none placeholder:text-faint disabled:opacity-60"
         />
+        </div>
 
         <div className="flex h-11 shrink-0 items-center px-2">
           {/* Add menu */}
@@ -315,7 +472,7 @@ export function Composer(p: Props) {
               <DropdownMenuContent align="start" side="top" sideOffset={8} className="w-60">
                 <DropdownMenuGroup>
                   {ADD_ITEMS.map((it) => (
-                    <DropdownMenuItem key={it.label} disabled={!addEnabled(it.id, p)} onClick={() => runAdd(it.id, p, ref.current)}>
+                    <DropdownMenuItem key={it.label} disabled={!addEnabled(it.id, p)} onClick={() => (it.id === "image" ? fileRef.current?.click() : runAdd(it.id, p, ref.current))}>
                       <Icon name={it.icon} className="text-icon-muted" />
                       {it.label}
                       {it.shortcut && <DropdownMenuShortcut>{it.shortcut}</DropdownMenuShortcut>}
@@ -336,89 +493,41 @@ export function Composer(p: Props) {
           {/* Selectors: agent-like permission mode, model, thinking variant, project. */}
           <div className="oc-composer-controls me-3 ms-1 h-full min-w-0 flex-1 overflow-x-auto overscroll-x-contain">
             <div className="flex h-full w-max min-w-full items-center gap-0.5">
-              {/* Permission mode lives in Settings → Preferences. */}
-              <DropdownMenu>
-                <TipChip tip="Choose model">
-                  <TooltipTrigger render={<DropdownMenuTrigger className={cn(chip, "max-w-[280px] justify-start")} />}>
-                    <span className="flex min-w-0 whitespace-nowrap leading-4" title={`${pm.name} · ${model?.label ?? ""}`}>
-                      <bdi className="min-w-0 truncate">{model?.label ?? "Select model"}</bdi>
-                    </span>
-                    <Chevron />
-                  </TooltipTrigger>
-                </TipChip>
-                <DropdownMenuContent align="start" side="top" sideOffset={8} className="max-h-[min(420px,var(--available-height))] w-64">
-                  {(usable.length ? usable : [{ id: "claude" as ProviderId, name: "Claude Code", loggedIn: true, installed: true }]).map((prov) => (
-                    <DropdownMenuGroup key={prov.id}>
-                      <DropdownMenuLabel className="flex items-center justify-between">
-                        {modelsFor(prov.id).name}
-                        {!prov.loggedIn && <span className="text-[11px] font-normal text-warning">not signed in</span>}
-                      </DropdownMenuLabel>
-                      <DropdownMenuRadioGroup value={p.provider === prov.id ? p.model : ""} onValueChange={(v) => p.onModel(v, prov.id)}>
-                        {modelsFor(prov.id).models.map((m) => (
-                          <DropdownMenuRadioItem key={prov.id + m.id} value={m.id}>
-                            <Option label={m.label} hint={m.hint} />
-                          </DropdownMenuRadioItem>
-                        ))}
-                      </DropdownMenuRadioGroup>
-                    </DropdownMenuGroup>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
+              {/* Permission mode lives in Settings → Preferences. Model, effort and speed share one picker. */}
 
-              {p.provider === "claude" && (
-                <DropdownMenu>
-                  <TipChip tip="Choose thinking effort">
-                    <TooltipTrigger render={<DropdownMenuTrigger className={cn(chip, p.effort === "default" && "oc-variant-default")} />}>
-                      <span className="truncate leading-5">{effort.label}</span>
-                      <Chevron />
-                    </TooltipTrigger>
-                  </TipChip>
-                  <DropdownMenuContent align="start" side="top" sideOffset={8} className="w-52">
-                    <DropdownMenuGroup>
-                      <DropdownMenuLabel>Thinking effort</DropdownMenuLabel>
-                      <DropdownMenuRadioGroup value={p.effort} onValueChange={p.onEffort}>
-                        {EFFORTS.map((e) => (
-                          <DropdownMenuRadioItem key={e.id} value={e.id}>
-                            <Option label={e.label} hint={e.hint} />
-                          </DropdownMenuRadioItem>
-                        ))}
-                      </DropdownMenuRadioGroup>
-                    </DropdownMenuGroup>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )}
-
-              {p.onSubagents && (
-                <DropdownMenu>
-                  <TipChip tip="Let Claude split the work across parallel subagents">
-                    <TooltipTrigger render={<DropdownMenuTrigger className={cn(chip, p.subagents && p.subagents !== "off" && "text-foreground")} />}>
+              {p.onSubagents && (() => {
+                // A simple on/off: on, Claude splits independent work across parallel subagents (shown as workers
+                // under the session in the sidebar).
+                const on = !!p.subagents && p.subagents !== "off";
+                return (
+                  <TipChip tip={on ? "Subagents on: Claude splits the work across parallel subagents" : "Subagents off: one agent does the work"}>
+                    <TooltipTrigger
+                      render={
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={on}
+                          aria-label="Subagents"
+                          onClick={() => p.onSubagents?.(on ? "off" : "auto")}
+                          className={cn(chip, on && "bg-accent text-foreground")}
+                        />
+                      }
+                    >
                       <Icon name="sessions-stack" className="shrink-0" />
-                      <span className="truncate leading-5">
-                        {!p.subagents || p.subagents === "off" ? "Subagents" : p.subagents === "auto" ? "Subagents: Auto" : `${p.subagents} subagents`}
+                      <span className="truncate leading-5">Subagents</span>
+                      <span
+                        aria-hidden
+                        className={cn(
+                          "ms-0.5 inline-flex h-3.5 w-[22px] shrink-0 items-center rounded-[3px] p-0.5 transition-colors",
+                          on ? "bg-primary shadow-[var(--elev-switch-on)]" : "bg-layer-4 shadow-[var(--elev-switch-off)]",
+                        )}
+                      >
+                        <span className={cn("block size-2.5 rounded-[2px] bg-white shadow-[0_0.5px_0.5px_#00000066] transition-transform", on ? "translate-x-2" : "translate-x-0")} />
                       </span>
-                      <Chevron />
                     </TooltipTrigger>
                   </TipChip>
-                  <DropdownMenuContent align="start" side="top" sideOffset={8} className="w-64">
-                    <DropdownMenuGroup>
-                      <DropdownMenuLabel>Work with multiple agents</DropdownMenuLabel>
-                      <DropdownMenuRadioGroup value={p.subagents ?? "off"} onValueChange={(v) => p.onSubagents?.(v)}>
-                        <DropdownMenuRadioItem value="off" closeOnClick>
-                          <Option label="Off" hint="One agent does the work" />
-                        </DropdownMenuRadioItem>
-                        <DropdownMenuRadioItem value="auto" closeOnClick>
-                          <Option label="Auto" hint="Claude decides how many" />
-                        </DropdownMenuRadioItem>
-                        {["2", "3", "4", "5"].map((n) => (
-                          <DropdownMenuRadioItem key={n} value={n} closeOnClick>
-                            <Option label={`${n} subagents`} hint="Run in parallel" />
-                          </DropdownMenuRadioItem>
-                        ))}
-                      </DropdownMenuRadioGroup>
-                    </DropdownMenuGroup>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )}
+                );
+              })()}
 
               {p.mode === "code" && p.project}
             </div>
@@ -426,6 +535,25 @@ export function Composer(p: Props) {
 
           {/* Actions */}
           <div className="flex shrink-0 items-center gap-1">
+            {/* Orca's right cluster: model · effort, usage, round send. */}
+            <ModelPicker
+              chipClassName={chip}
+              groups={(usable.length ? usable : [{ id: "claude" as ProviderId, name: "Claude Code", loggedIn: true, installed: true } as ProviderStatus]).map((prov) => ({
+                provider: prov.id,
+                name: modelsFor(prov.id).name,
+                signedIn: !!prov.loggedIn,
+                models: modelsFor(prov.id).models,
+              }))}
+              provider={p.provider}
+              model={model?.id ?? p.model}
+              onModel={p.onModel}
+              efforts={EFFORTS}
+              effort={p.effort}
+              onEffort={p.onEffort}
+              fast={p.fast}
+              onFast={p.onFast}
+              fastNote={p.fastNote}
+            />
             {p.extra}
             {p.limit && <LimitReadout limit={p.limit} className="me-1" />}
             {p.running ? (
@@ -455,6 +583,7 @@ export function Composer(p: Props) {
           </div>
         </div>
       </form>
+      {p.footer}
     </div>
   );
 }
@@ -652,6 +781,17 @@ function MobileComposer({
             {EFFORTS.map((e) => (
               <SheetOption key={e.id} label={e.label} hint={e.hint || undefined} selected={p.effort === e.id} onSelect={() => p.onEffort(e.id)} />
             ))}
+          </SheetSection>
+        )}
+
+        {p.provider === "claude" && p.onFast && (
+          <SheetSection label="Speed">
+            <SheetOption
+              label="Fast"
+              hint={(p.fast && p.fastNote) || "Faster output on supported models (uses extra usage)"}
+              selected={!!p.fast}
+              onSelect={() => p.onFast?.(!p.fast)}
+            />
           </SheetSection>
         )}
 

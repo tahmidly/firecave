@@ -8,6 +8,7 @@ import { Icon } from "@/components/Icon";
 import { Btn, Card, Field, Row, Section, SHEET } from "@/components/settings-ui";
 import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { IconTile, SettingsBadge } from "./badge";
 import { IntegrationLogo } from "./integration-icons";
 
 /*
@@ -81,7 +82,9 @@ export function IntegrationsSection() {
   return (
     <>
       <div data-search-id="integrations" className="-mb-4 flex flex-col gap-1">
-        <p className="text-[13px] leading-5 text-muted-foreground">Connections belong to Firecave. Claude Code&apos;s own connectors aren&apos;t used.</p>
+        <p className="text-[13px] leading-5 text-muted-foreground">
+          Connections belong to Firecave and are shared with every agent as tools. Jira, Linear and GitHub issues also show on the Tasks page.
+        </p>
         {loadError && <p className="text-[13px] leading-5 text-destructive">{loadError}</p>}
       </div>
 
@@ -89,7 +92,7 @@ export function IntegrationsSection() {
         <Section title="Available">
           <Grid>
             {Array.from({ length: 4 }, (_, i) => (
-              <div key={i} className="h-20 animate-pulse rounded-[8px] bg-layer-1 shadow-[inset_0_0_0_0.5px_var(--border)]" />
+              <div key={i} className="h-[76px] animate-pulse rounded-xl border border-border-muted bg-layer-1" />
             ))}
           </Grid>
         </Section>
@@ -155,16 +158,29 @@ function IntegrationCard({ item, onOpen, disabledReason }: { item: IntegrationIn
       aria-disabled={disabled || undefined}
       title={disabledReason}
       className={cn(
-        "flex h-20 w-full min-w-0 items-center gap-4 rounded-[8px] bg-layer-1 px-4 text-left shadow-[inset_0_0_0_0.5px_var(--border)] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
-        disabled ? "cursor-default" : "hover:bg-layer-2 active:bg-layer-2",
+        "group/card flex min-h-[76px] w-full min-w-0 items-center gap-3 rounded-xl border border-border-muted bg-background px-4 py-3 text-left outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50",
+        disabled ? "cursor-default opacity-70" : "hover:border-border hover:bg-accent/50",
       )}
     >
-      <IntegrationLogo id={item.id} name={item.name} />
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-[13px] font-medium leading-5 tracking-[-0.04px] text-foreground">{item.name}</span>
-        <span className="truncate text-[13px] leading-5 text-muted-foreground">{item.connected ? item.account || "Connected" : item.description}</span>
+      <IconTile className="size-9 rounded-lg">
+        <IntegrationLogo id={item.id} name={item.name} />
+      </IconTile>
+      <span className="flex min-w-0 flex-1 flex-col gap-1">
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="truncate text-[14px] leading-4 font-medium text-foreground">{item.name}</span>
+          {item.connected && <SettingsBadge tone="success">Connected</SettingsBadge>}
+        </span>
+        <span className="truncate text-[12px] leading-4 text-muted-foreground">{item.connected ? item.account || "Connected" : item.description}</span>
       </span>
-      {item.connected && <ToolsStatus item={item} />}
+      {item.connected ? (
+        <ToolsStatus item={item} />
+      ) : (
+        !disabled && (
+          <span className="shrink-0 rounded-md border border-border px-2.5 py-1 text-[12px] font-medium text-foreground transition-colors group-hover/card:bg-background">
+            Connect
+          </span>
+        )
+      )}
     </button>
   );
 }
@@ -284,18 +300,18 @@ function DetailsDialog({ item, onList, onClose }: { item: IntegrationInfo; onLis
   return (
     <div className="grid gap-4">
       <DialogHead item={item} />
-      <div className="rounded-[8px] bg-background px-4 shadow-[inset_0_0_0_0.5px_var(--border)]">
+      <div className="rounded-xl border border-border-muted bg-background px-4">
         <Row title="Account" description={item.account || "Connected"} className="py-3" />
         <Row
-          title="Give Claude these tools in Code mode"
-          description={item.tools ? "Claude can use this service while working on your projects." : "Tools coming soon"}
+          title="Give agents these tools in Code mode"
+          description={item.tools ? "Agents can use this service while working on your projects." : "Tools coming soon"}
           className="py-3"
         >
           <Switch
             checked={item.tools && item.enabled}
             disabled={!item.tools || busy !== null || !api?.integrationsSetEnabled}
             onCheckedChange={(v) => void run("toggle", () => api?.integrationsSetEnabled?.(item.id, v))}
-            aria-label={`Give Claude ${item.name} tools`}
+            aria-label={`Give agents ${item.name} tools`}
           />
         </Row>
       </div>

@@ -2,7 +2,7 @@ import { spawn, execFile, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
-import type { ClaudeEvent, ClaudeStatus, ProviderStatus, RunMessage, RunOptions } from "../shared/types";
+import type { ClaudeEvent, ClaudeStatus, ContextReport, ProviderStatus, RunMessage, RunOptions } from "../shared/types";
 import { geminiArgs, geminiStatus, resolveGemini, translateGemini } from "./gemini";
 import { apiProviderStatuses, cancelApiRun, startApiRun } from "./api-providers";
 
@@ -68,7 +68,9 @@ export async function startRun(opts: RunOptions, emit: (m: RunMessage) => void):
   const r = await resolveClaude();
   if (!r) return { ok: false, error: "Claude Code CLI not found" };
 
-  const args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", opts.permissionMode ?? "acceptEdits"];
+  const args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", opts.permissionMode ?? "auto"];
+  // With images the prompt goes in as one stream-json user message (text + image blocks) instead of plain text.
+  if (opts.images?.length) args.push("--input-format", "stream-json");
   if (opts.mode === "chat") {
     args.push("--tools", "", "--strict-mcp-config", "--disable-slash-commands");
   } else {
@@ -78,6 +80,8 @@ export async function startRun(opts: RunOptions, emit: (m: RunMessage) => void):
     for (const dir of opts.pluginDirs ?? []) args.push("--plugin-dir", dir);
   }
   if (opts.effort) args.push("--effort", opts.effort);
+  // Fast mode is a Claude Code setting; the CLI reports in the result event if the account can't use it.
+  if (opts.fast) args.push("--settings", JSON.stringify({ fastMode: true }));
   if (opts.allowedTools?.length) args.push("--allowedTools", ...opts.allowedTools);
   if (opts.model) args.push("--model", opts.model);
   if (opts.sessionId) args.push("--resume", opts.sessionId);
@@ -100,7 +104,13 @@ function launch(
   runs.set(opts.runId, entry);
 
   // Prompt goes via stdin: no shell quoting issues, no command-line length limits.
-  child.stdin.write(opts.prompt);
+  if (opts.images?.length && (!opts.provider || opts.provider === "claude")) {
+    const content = [
+      { type: "text", text: opts.prompt },
+      ...opts.images.map((im) => ({ type: "image", source: { type: "base64", media_type: im.mediaType, data: im.data } })),
+    ];
+    child.stdin.write(JSON.stringify({ type: "user", message: { role: "user", content } }) + "\n");
+  } else child.stdin.write(opts.prompt);
   child.stdin.end();
 
   let buf = "";
@@ -130,6 +140,74 @@ function launch(
     emit({ runId: opts.runId, kind: "exit", code, cancelled: entry.cancelled });
   });
   return { ok: true };
+}
+
+/** "35k" / "1m" / "669" -> tokens */
+function parseCount(s: string): number | null {
+  const m = /^([\d.,]+)\s*([km])?$/i.exec(s.trim());
+  if (!m) return null;
+  const n = Number(m[1].replace(/,/g, ""));
+  if (!Number.isFinite(n)) return null;
+  const mult = m[2]?.toLowerCase() === "m" ? 1_000_000 : m[2]?.toLowerCase() === "k" ? 1000 : 1;
+  return Math.round(n * mult);
+}
+
+/** Parse the markdown that `/context` prints in print mode. */
+export function parseContextReport(md: string): ContextReport | null {
+  const tokens = /\*\*Tokens:\*\*\s*([\d.,]+\s*[km]?)\s*\/\s*([\d.,]+\s*[km]?)/i.exec(md);
+  if (!tokens) return null;
+  const usedTokens = parseCount(tokens[1]);
+  const windowTokens = parseCount(tokens[2]);
+  if (usedTokens === null || !windowTokens) return null;
+  const model = /\*\*Model:\*\*\s*([^\s]+)/.exec(md)?.[1];
+  const section = md.split(/###\s+Estimated usage by category/i)[1]?.split(/\n###\s/)[0] ?? "";
+  const rows: ContextReport["rows"] = [];
+  for (const line of section.split(/\r?\n/)) {
+    const cells = line.split("|").map((c) => c.trim());
+    if (cells.length < 4 || !cells[1] || /^-+$/.test(cells[1]) || cells[1] === "Category") continue;
+    const t = parseCount(cells[2]);
+    if (t === null) continue;
+    const name = cells[1].replace(/\s*\(deferred\)\s*$/i, "");
+    rows.push({ name, tokens: t, deferred: /\(deferred\)/i.test(cells[1]) || undefined });
+  }
+  return { model, usedTokens, windowTokens, rows, at: Date.now() };
+}
+
+/**
+ * Context breakdown for a Claude session: runs `/context` against it in print mode. That is a local command (no
+ * model call, no cost) and, with --no-session-persistence, leaves the session's transcript untouched.
+ */
+export async function contextUsage(opts: Pick<RunOptions, "sessionId" | "cwd" | "model" | "mcpConfig" | "pluginDirs" | "isolate" | "mode">): Promise<ContextReport | null> {
+  const r = await resolveClaude();
+  if (!r) return null;
+  const args = ["-p", "--output-format", "json", "--no-session-persistence"];
+  if (opts.mode === "chat") args.push("--tools", "", "--strict-mcp-config");
+  else {
+    if (opts.isolate !== false) args.push("--strict-mcp-config", "--setting-sources", "project,local");
+    if (opts.mcpConfig) args.push("--mcp-config", opts.mcpConfig);
+    for (const dir of opts.pluginDirs ?? []) args.push("--plugin-dir", dir);
+  }
+  if (opts.model) args.push("--model", opts.model);
+  if (opts.sessionId) args.push("--resume", opts.sessionId);
+  return new Promise((resolve) => {
+    const child = spawn(r.file, args, { cwd: opts.cwd || undefined, shell: r.shell, windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
+    let out = "";
+    const timer = setTimeout(() => child.kill(), 30_000);
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (c: string) => (out += c));
+    child.on("error", () => resolve(null));
+    child.on("close", () => {
+      clearTimeout(timer);
+      try {
+        const j = JSON.parse(out) as { result?: string };
+        resolve(typeof j.result === "string" ? parseContextReport(j.result) : null);
+      } catch {
+        resolve(null);
+      }
+    });
+    child.stdin.write("/context");
+    child.stdin.end();
+  });
 }
 
 export function cancelRun(runId: string): void {

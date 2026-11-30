@@ -5,18 +5,19 @@ type Size = "small" | "normal" | "large";
 type Variant = "ghost-muted" | "ghost" | "neutral";
 
 const SIZE: Record<Size, string> = {
-  small: "size-5 rounded-[4px]",
-  normal: "size-6 rounded-[6px]",
-  large: "size-7 rounded-[6px]",
+  small: "size-5 rounded-[5px]",
+  normal: "size-6 rounded-md",
+  large: "size-7 rounded-md",
 };
 
 const VARIANT: Record<Variant, string> = {
-  // opencode icon-button-v2 "ghost-muted": muted icon, hover tint, pressed tint plus the base icon colour.
+  // Orca's ghost icon button: muted glyph that turns foreground on an accent fill; open/pressed stays filled.
   "ghost-muted":
-    "text-icon-muted hover:bg-accent active:bg-pressed active:text-icon aria-expanded:bg-pressed aria-expanded:text-icon aria-pressed:bg-pressed aria-pressed:text-icon data-[popup-open]:bg-pressed data-[popup-open]:text-icon",
-  ghost: "text-foreground hover:bg-accent active:bg-pressed aria-expanded:bg-pressed data-[popup-open]:bg-pressed",
+    "text-muted-foreground transition-colors hover:bg-accent hover:text-foreground active:bg-pressed aria-expanded:bg-accent aria-expanded:text-foreground aria-pressed:bg-accent aria-pressed:text-foreground data-[popup-open]:bg-accent data-[popup-open]:text-foreground",
+  ghost: "text-foreground transition-colors hover:bg-accent active:bg-pressed aria-expanded:bg-accent data-[popup-open]:bg-accent",
+  // Orca's outline: bordered, shadow-xs.
   neutral:
-    "bg-btn-neutral text-foreground shadow-btn hover:[background-image:linear-gradient(var(--accent),var(--accent))] active:[background-image:linear-gradient(var(--pressed),var(--pressed))]",
+    "border border-border bg-background text-foreground shadow-xs hover:bg-accent dark:border-input dark:bg-input/30 dark:hover:bg-input/50",
 };
 
 export interface IconButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
@@ -24,7 +25,7 @@ export interface IconButtonProps extends React.ButtonHTMLAttributes<HTMLButtonEl
   variant?: Variant;
 }
 
-/** opencode's icon button: a square ghost button that tints on hover and press. */
+/** Orca's icon button: a square ghost button that fills with the accent on hover and while its menu is open. */
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
   { size = "large", variant = "ghost-muted", className, type = "button", ...props },
   ref,
@@ -34,7 +35,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
       ref={ref}
       type={type}
       className={cn(
-        "inline-flex shrink-0 items-center justify-center outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 [-webkit-app-region:no-drag]",
+        "inline-flex shrink-0 items-center justify-center outline-none select-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 [-webkit-app-region:no-drag]",
         SIZE[size],
         VARIANT[variant],
         className,

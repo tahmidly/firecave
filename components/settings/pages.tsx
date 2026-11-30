@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import type { ClaudeStatus, Settings } from "@/shared/types";
+import type { AgentInfo, ClaudeStatus, Settings } from "@/shared/types";
 import { Icon } from "@/components/Icon";
 import { Logo } from "@/components/Logo";
 import { PERMISSION_MODES } from "@/components/chat/Composer";
@@ -23,7 +23,7 @@ type OnChange = (key: string, value: string) => void;
 
 export function PreferencesPage({ settings, onChange }: { settings: Settings; onChange: OnChange }) {
   const desktop = !!getApi()?.remoteGet;
-  const mode = settings.permissionMode || "acceptEdits";
+  const mode = settings.permissionMode || "auto";
   const [language, setLanguage] = useLocalSetting("language", "en");
   const [followUp, setFollowUp] = useLocalSetting("followUp", "queue");
   const [spellcheck, setSpellcheck] = useLocalSetting("spellcheck", true);
@@ -38,14 +38,14 @@ export function PreferencesPage({ settings, onChange }: { settings: Settings; on
       <SettingsBody sectioned>
         <Section title="General">
           <List>
-            <Row searchId="permission-mode" title="Permission mode" description="How Claude asks before changing your project">
+            <Row searchId="permission-mode" title="Permission mode" description="How the agent asks before changing your project">
               <Select label="Permission mode" value={mode} options={PERMISSION_MODES.map((m) => ({ id: m.id, label: m.label }))} onChange={(v) => onChange("permissionMode", v)} />
             </Row>
             <Row searchId="chat-mode" title="Chat mode" description="Show a separate Chat mode for plain conversations, next to Code. Off: Firecave is coding only">
               <Switch aria-label="Chat mode" checked={settings.chatEnabled === "1"} onCheckedChange={(v) => onChange("chatEnabled", v ? "1" : "0")} />
             </Row>
-            <Row searchId="auto-accept" title="Auto-accept permissions" description="Let Claude edit files without asking. Commands still ask for approval">
-              <Switch aria-label="Auto-accept permissions" checked={mode === "acceptEdits"} onCheckedChange={(v) => onChange("permissionMode", v ? "acceptEdits" : "default")} />
+            <Row searchId="auto-accept" title="Auto-accept permissions" description="Let the agent edit files and run commands without asking (Claude Code auto mode). Only risky actions stop for approval">
+              <Switch aria-label="Auto-accept permissions" checked={mode === "auto"} onCheckedChange={(v) => onChange("permissionMode", v ? "auto" : "default")} />
             </Row>
             <Row
               searchId="default-folder"
@@ -309,7 +309,7 @@ export function ShortcutsPage() {
       <SettingsBody>
         {groups.map((g) => (
           <Section key={g.group} title={g.group}>
-            <div className="flex flex-col rounded-[6px] bg-layer-1 p-5 shadow-[inset_0_0_0_0.5px_var(--border)] max-md:p-4">
+            <div className="flex flex-col rounded-xl border border-border-muted bg-layer-1 p-5 max-md:p-4">
               {g.items.map((i) => (
                 <div
                   key={i.id}
@@ -348,10 +348,11 @@ export function ProvidersPage({ settings, onChange }: { settings: Settings; onCh
 
   return (
     <>
-      <SettingsHeader title="Agents" description="Manage agents and model configurations.">
+      <SettingsHeader title="Agents" description="Detected agent CLIs, your default agent and how new sessions open.">
         <AgentsToolbar query={query} onQuery={setQuery} loading={loading} onRefresh={refresh} />
       </SettingsHeader>
       <SettingsBody sectioned>
+        <AgentDefaults settings={settings} onChange={onChange} agents={agents} />
         <AgentsList
           agents={agents}
           providers={providers}
@@ -366,7 +367,7 @@ export function ProvidersPage({ settings, onChange }: { settings: Settings; onCh
           custom={<ApiProvidersCard query={query} />}
         />
         <p className="-mt-4 text-[13px] leading-5 text-muted-foreground">
-          Agents installed on this computer keep their own sign-in. Switched-on agents appear in the composer&apos;s model menu; Claude Code is always on.
+          Firecave finds the agent CLIs installed on this computer. Claude Code and Gemini CLI run in the chat view; every other installed agent opens in a terminal tab in your project. Each agent keeps its own sign-in.
         </p>
         <Note icon={<Icon name="shield" size={14} className="text-faint" />}>
           <p>Firecave runs the official CLIs and never reads or copies their credentials.</p>
@@ -376,12 +377,55 @@ export function ProvidersPage({ settings, onChange }: { settings: Settings; onCh
   );
 }
 
+/** Agents with a chat transport in Firecave; every other installed agent runs in a terminal tab. */
+export const CHAT_AGENTS = new Set(["claude", "gemini"]);
+
+/** Default agent and surface for new sessions, plus a way back into the first-run setup. */
+function AgentDefaults({ settings, onChange, agents }: { settings: Settings; onChange: OnChange; agents: AgentInfo[] | null }) {
+  const installed = (agents ?? []).filter((a) => a.installed && a.terminal);
+  const current = settings.defaultAgent || "claude";
+  const options = installed.length
+    ? installed.map((a) => ({ id: a.id, label: a.name }))
+    : [{ id: current, label: agents === null ? "Detecting…" : current }];
+  if (!options.some((o) => o.id === current)) options.unshift({ id: current, label: `${current} (not found)` });
+  const chatOk = CHAT_AGENTS.has(current);
+  const surface = chatOk ? settings.agentSurface || "chat" : "terminal";
+  return (
+    <Section title="Defaults">
+      <List>
+        <Row searchId="default-agent" title="Default agent" description="The agent new sessions start with">
+          <Select label="Default agent" value={current} options={options} disabled={agents === null} onChange={(v) => onChange("defaultAgent", v)} />
+        </Row>
+        <Row
+          searchId="agent-surface"
+          title="Default surface"
+          description={chatOk ? "Chat shows replies, tool calls and diffs. Terminal runs the agent's own interface" : "This agent runs in a terminal tab; the chat view is for Claude Code and Gemini CLI"}
+        >
+          <Select
+            label="Default surface"
+            value={surface}
+            disabled={!chatOk}
+            options={[
+              { id: "chat", label: "Chat" },
+              { id: "terminal", label: "Terminal" },
+            ]}
+            onChange={(v) => onChange("agentSurface", v)}
+          />
+        </Row>
+        <Row searchId="run-setup" title="Setup" description="Go through the welcome steps again: agent, surface, theme and project folder">
+          <Btn onClick={() => onChange("onboardingDone", "0")}>Run setup again</Btn>
+        </Row>
+      </List>
+    </Section>
+  );
+}
+
 /* ───────────────────────────── Extensions ───────────────────────────── */
 
 export function ExtensionsPage() {
   return (
     <>
-      <SettingsHeader title="Extensions" description="Connect external services and tools." />
+      <SettingsHeader title="Extensions" description="Connect issue trackers, code hosts and other services, and manage plugins." />
       <SettingsBody sectioned>
         <IntegrationsSection />
         <PluginsManager />
@@ -429,7 +473,7 @@ export function ServersPage({ status }: { status: ClaudeStatus | null }) {
           </List>
         </Section>
         <Note icon={<Icon name="info" size={14} className="text-faint" />}>
-          <p>Firecave talks to the Claude Code CLI installed on this computer. To use it from another device, turn on Pairing.</p>
+          <p>Firecave runs the agent CLIs installed on this computer. To use it from another device, turn on Pairing.</p>
         </Note>
       </SettingsBody>
     </>
@@ -485,7 +529,7 @@ export function AboutPage({ status }: { status: ClaudeStatus | null }) {
               {copied ? "Copied" : version}
             </button>
           </div>
-          <p>Firecave, a desktop home for the Claude Code CLI</p>
+          <p>Firecave, a desktop home for your AI coding agents</p>
         </div>
 
         <Logo className="size-10 opacity-30 grayscale" />

@@ -3,7 +3,9 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, statSync } from "node:fs";
-import { cancelAll, cancelRun, getStatus, providersStatus, startRun } from "./claude";
+import os from "node:os";
+import { cancelAll, cancelRun, contextUsage, getStatus, providersStatus, startRun } from "./claude";
+import { cancelClone, cloneRepo, gitBranches, gitInfo, gitSwitch, gitWorktreeAdd, gitWorktreeRemove } from "./git";
 import { deleteConversation, deletePlugin, getSettings, knownProjectRoots, listConversations, listPlugins, saveConversation, savePlugin, setSetting } from "./db";
 import { approveRoot, isApprovedRoot, listDir, readFileSafe } from "./fs-safe";
 import { RemoteServer, newToken } from "./remote";
@@ -11,6 +13,7 @@ import { TunnelManager } from "./tunnel";
 import { deleteApiProvider, listApiProviders, saveApiProvider } from "./api-providers";
 import { agentsStatus } from "./agents";
 import { addIntegrationMcpServers, connectIntegration, disconnectIntegration, listIntegrations, setIntegrationEnabled } from "./integrations";
+import { getIssue, issueTransitions, listIssues, listProjects,trackersStatus, transitionIssue, updateIssue } from "./trackers";
 import { cancelSignIn, githubStart, githubWait, signInWithGoogle } from "./oauth";
 import { terminalCreate, terminalKill, terminalKillAll, terminalResize, terminalWrite } from "./terminal";
 import type { Conversation, Plugin, SyncMessage, PluginsState, RemoteConfig, RemoteInfo, RunMessage, RunOptions, TunnelStatus } from "../shared/types";
@@ -19,9 +22,11 @@ const REMOTE_DEFAULT: RemoteConfig = { enabled: false, access: "lan", port: 3777
 /** Encrypted named-tunnel token. The "apiKey:" prefix keeps it out of settings:get. */
 const TUNNEL_TOKEN_KEY = "apiKey:cloudflare-tunnel";
 const MAX_ALLOWED_EMAILS = 20;
-const SETTING_KEYS = new Set(["permissionMode", "defaultDir", "defaultModel", "providersEnabled", "chatEnabled"]);
+const SETTING_KEYS = new Set(["permissionMode", "defaultDir", "defaultModel", "providersEnabled", "chatEnabled", "onboardingDone", "defaultAgent", "agentSurface"]);
 
 const DEV = process.env.LOCALCLAW_DEV === "1";
+// Development only: run against a separate profile (settings, sessions) instead of the real one.
+if (DEV && process.env.FIRECAVE_USER_DATA) app.setPath("userData", path.resolve(process.env.FIRECAVE_USER_DATA));
 
 protocol.registerSchemesAsPrivileged([{ scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 
@@ -121,7 +126,17 @@ function validRunOptions(o: RunOptions): string | null {
   if (o.convId && !/^[\w-]{8,64}$/.test(o.convId)) return "Invalid conversation id";
   if (o.mode && o.mode !== "chat" && o.mode !== "code") return "Invalid mode";
   if (o.effort && !["low", "medium", "high", "xhigh", "max"].includes(o.effort)) return "Invalid effort";
-  if (o.permissionMode && !["acceptEdits", "default", "plan"].includes(o.permissionMode)) return "Invalid permission mode";
+  if (o.fast !== undefined && typeof o.fast !== "boolean") return "Invalid fast mode";
+  if (o.images !== undefined) {
+    const types = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+    const bad =
+      !Array.isArray(o.images) ||
+      o.images.length > 8 ||
+      o.images.some((im) => !im || !types.includes(im.mediaType) || typeof im.data !== "string" || im.data.length > 7_000_000 || !/^[A-Za-z0-9+/=]+$/.test(im.data.slice(0, 200)));
+    if (bad) return "Invalid images (up to 8 PNG, JPEG, GIF or WebP, 5 MB each)";
+    if (o.images.length && o.provider && o.provider !== "claude") return "Images are only supported with Claude Code";
+  }
+  if (o.permissionMode && !["auto", "acceptEdits", "default", "plan"].includes(o.permissionMode)) return "Invalid permission mode";
   if (o.allowedTools) {
     const bad =
       !Array.isArray(o.allowedTools) ||
@@ -518,6 +533,15 @@ app.whenReady().then(async () => {
   ipcMain.handle("integrations:connect", (_e, id: unknown, values: unknown) => connectIntegration(id, values));
   ipcMain.handle("integrations:disconnect", (_e, id: unknown) => disconnectIntegration(id));
   ipcMain.handle("integrations:setEnabled", (_e, id: unknown, enabled: unknown) => setIntegrationEnabled(id, enabled));
+  // Task trackers (Jira, Linear, GitHub issues): desktop only, credentials stay in this process.
+  // Editing (status transitions, due date) is Jira only; trackers.ts validates every argument.
+  ipcMain.handle("trackers:status", () => trackersStatus());
+  ipcMain.handle("trackers:list", (_e, q: unknown) => listIssues(q));
+  ipcMain.handle("trackers:get", (_e, tracker: unknown, id: unknown) => getIssue(tracker, id));
+  ipcMain.handle("trackers:projects", (_e, tracker: unknown, refresh: unknown) => listProjects(tracker, refresh === true));
+  ipcMain.handle("trackers:transitions",(_e, tracker: unknown, key: unknown) => issueTransitions(tracker, key));
+  ipcMain.handle("trackers:transition", (_e, tracker: unknown, key: unknown, id: unknown) => transitionIssue(tracker, key, id));
+  ipcMain.handle("trackers:update", (_e, tracker: unknown, key: unknown, fields: unknown) => updateIssue(tracker, key, fields));
   ipcMain.handle("plugins:list", () => pluginsState());
   ipcMain.handle("plugins:save", (_e, p: Plugin) => {
     savePlugin(cleanPlugin(p));
@@ -553,6 +577,45 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle("project:defaultParent", () => defaultProjectParent());
   ipcMain.handle("project:create", (_e, opts: unknown) => createProject(opts));
+  ipcMain.handle("project:clone", async (e, opts: unknown) => {
+    const target = await cloneRepo(opts, (p) => !e.sender.isDestroyed() && e.sender.send("project:cloneProgress", p));
+    approveRoot(target);
+    return { path: target };
+  });
+  ipcMain.handle("project:cloneCancel", () => cancelClone());
+  ipcMain.handle("git:info", (_e, dir: unknown) => (typeof dir === "string" && isApprovedRoot(dir) ? gitInfo(dir) : { isRepo: false }));
+  ipcMain.handle("system:hostName", () => os.hostname());
+  ipcMain.handle("git:branches", (_e, dir: unknown) => {
+    if (typeof dir !== "string" || !isApprovedRoot(dir) || !existsSync(dir)) throw new Error("Project folder was not selected by the user");
+    return gitBranches(dir);
+  });
+  ipcMain.handle("git:worktreeAdd", async (_e, dir: unknown, branch: unknown, base: unknown) => {
+    if (typeof dir !== "string" || !isApprovedRoot(dir) || !existsSync(dir)) throw new Error("Project folder was not selected by the user");
+    const target = await gitWorktreeAdd(dir, branch, base);
+    approveRoot(target);
+    return target;
+  });
+  ipcMain.handle("git:worktreeRemove", (_e, dir: unknown, deleteBranch: unknown) => {
+    if (typeof dir !== "string" || !isApprovedRoot(dir) || !existsSync(dir)) throw new Error("Project folder was not selected by the user");
+    return gitWorktreeRemove(dir, deleteBranch);
+  });
+  ipcMain.handle("git:switch", (_e, dir: unknown, branch: unknown, create: unknown) => {
+    if (typeof dir !== "string" || !isApprovedRoot(dir) || !existsSync(dir)) throw new Error("Project folder was not selected by the user");
+    return gitSwitch(dir, branch, create);
+  });
+  ipcMain.handle("claude:context", (_e, o: unknown) => {
+    const { sessionId, cwd, model, mode } = (o ?? {}) as { sessionId?: unknown; cwd?: unknown; model?: unknown; mode?: unknown };
+    if (sessionId !== undefined && (typeof sessionId !== "string" || !/^[0-9a-fA-F-]{36}$/.test(sessionId))) return null;
+    if (model !== undefined && (typeof model !== "string" || !/^[\w.\-[\]]+$/.test(model))) return null;
+    const chat = mode === "chat";
+    let dir: string | undefined;
+    if (chat) dir = path.join(app.getPath("userData"), "chat");
+    else if (typeof cwd === "string" && cwd) {
+      if (!isApprovedRoot(cwd) || !existsSync(cwd)) return null;
+      dir = cwd;
+    }
+    return contextUsage({ sessionId: sessionId as string | undefined, cwd: dir, model: model as string | undefined, mode: chat ? "chat" : "code", ...(chat ? {} : pluginRunConfig()) });
+  });
   ipcMain.handle("project:reveal", async (_e, dir: unknown) => {
     if (typeof dir !== "string" || !path.isAbsolute(dir) || !existsSync(dir) || !statSync(dir).isDirectory()) throw new Error("Folder not found");
     const err = await shell.openPath(dir);

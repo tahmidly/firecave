@@ -45,6 +45,27 @@ const api: LocalClawApi = {
   projectDefaultParent: () => ipcRenderer.invoke("project:defaultParent"),
   projectCreate: (opts) => ipcRenderer.invoke("project:create", opts),
   projectReveal: (dir) => ipcRenderer.invoke("project:reveal", dir),
+  projectClone: (opts) => ipcRenderer.invoke("project:clone", opts),
+  projectCloneCancel: () => ipcRenderer.invoke("project:cloneCancel"),
+  onCloneProgress: (cb) => {
+    const h = (_: unknown, p: { phase: string; percent?: number }) => cb(p);
+    ipcRenderer.on("project:cloneProgress", h);
+    return () => ipcRenderer.removeListener("project:cloneProgress", h);
+  },
+  gitInfo: (dir) => ipcRenderer.invoke("git:info", dir),
+  gitBranches: (dir) => ipcRenderer.invoke("git:branches", dir),
+  gitWorktreeAdd: (dir, branch, base) => ipcRenderer.invoke("git:worktreeAdd", dir, branch, base),
+  gitWorktreeRemove: (dir, deleteBranch) => ipcRenderer.invoke("git:worktreeRemove", dir, deleteBranch === true),
+  gitSwitch: (dir, branch, create) => ipcRenderer.invoke("git:switch", dir, branch, create === true),
+  hostName: () => ipcRenderer.invoke("system:hostName"),
+  contextUsage: (opts) => ipcRenderer.invoke("claude:context", opts),
+  trackersStatus: () => ipcRenderer.invoke("trackers:status"),
+  trackersList: (q) => ipcRenderer.invoke("trackers:list", q),
+  trackersGet: (tracker, id) => ipcRenderer.invoke("trackers:get", tracker, id),
+  trackersProjects: (tracker, refresh) => ipcRenderer.invoke("trackers:projects", tracker, refresh === true),
+  trackersTransitions: (tracker, key) => ipcRenderer.invoke("trackers:transitions", tracker, key),
+  trackersTransition: (tracker, key, transitionId) => ipcRenderer.invoke("trackers:transition", tracker, key, transitionId),
+  trackersUpdate: (tracker, key, fields) => ipcRenderer.invoke("trackers:update", tracker, key, fields),
   remoteGet: () => ipcRenderer.invoke("remote:get"),
   remoteSet: (cfg) => ipcRenderer.invoke("remote:set", cfg),
   remoteRegenerate: () => ipcRenderer.invoke("remote:regenerate"),

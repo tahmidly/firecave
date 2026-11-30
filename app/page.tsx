@@ -7,7 +7,15 @@ import { startCloudSync } from "@/lib/cloud";
 import { onCloudApplied } from "@/lib/cloud-events";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/Icon";
-import type { AppMode, ClaudeStatus, Effort, ProviderId, ProviderStatus, RunMessage, Settings } from "@/shared/types";
+import type { AgentInfo, AppMode, ClaudeStatus, Effort, GitInfo, PromptImage, ProviderId, ProviderStatus, RunMessage, Settings } from "@/shared/types";
+
+/** An image attached in the composer: what Claude gets (base64) plus the preview shown in the chat. */
+type AttachedImage = PromptImage & { id: string; name: string; preview: string };
+import { CHAT_AGENTS } from "@/components/settings/pages";
+import { AgentGlyph } from "@/components/shell/AgentGlyph";
+import type { AddProjectKind } from "@/components/AddProjectMenu";
+import { Onboarding } from "@/components/Onboarding";
+import { AgentTerminalSession } from "@/components/AgentTerminalSession";
 import { useConversations, type ChatMessage, type Conversation, type ToolCall } from "@/lib/conversations";
 import { Sidebar } from "@/components/Sidebar";
 import { RightPanel } from "@/components/RightPanel";
@@ -16,6 +24,8 @@ import { TitleBar } from "@/components/TitleBar";
 import { Wordmark } from "@/components/Wordmark";
 import { ProjectPicker } from "@/components/ProjectPicker";
 import { NewProjectDialog } from "@/components/NewProjectDialog";
+import { TasksPage, issuePrompt } from "@/components/TasksPage";
+import { NewWorkspaceDialog } from "@/components/NewWorkspaceDialog";
 import { ProjectsPage, type ProjectSummary } from "@/components/ProjectsPage";
 import { HomePage, exportSession } from "@/components/HomePage";
 import { SubagentView, subagentInfo } from "@/components/SubagentView";
@@ -36,6 +46,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Btn } from "@/components/settings-ui";
 import { ResizeHandle, usePaneWidth } from "@/components/ResizeHandle";
 import { Composer } from "@/components/chat/Composer";
+import { ComposerFooter } from "@/components/chat/ComposerFooter";
+import { ContextPopover } from "@/components/chat/ContextPopover";
 import { Message } from "@/components/chat/Message";
 import { ruleFor } from "@/components/chat/ToolCard";
 
@@ -63,6 +75,12 @@ function savePref(k: string, v: string): void {
     /* ignore */
   }
 }
+
+/** Claude Code's fast_mode_disabled_reason values, in words. */
+const FAST_REASONS: Record<string, string> = {
+  extra_usage_disabled: "Fast mode needs extra usage turned on for your Claude account",
+  model_not_supported: "This model doesn't support fast mode",
+};
 
 export default function Home() {
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -106,6 +124,8 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   const [status, setStatus] = useState<ClaudeStatus | null>(null);
   const [providers, setProviders] = useState<ProviderStatus[]>([]);
   const [input, setInput] = useState("");
+  /** Images attached to the next message (paste, drop or "+" → Attach image). */
+  const [images, setImages] = useState<AttachedImage[]>([]);
   /** Runs in progress on this device, per session (convId -> runId). Several sessions can work at once. */
   const [runs, setRuns] = useState<Record<string, string>>({});
   /** Conversations Claude is working on right now, on any device */
@@ -115,6 +135,8 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   const [showSettings, setShowSettingsRaw] = useState<SettingsPageId | null>(null);
   /** The Projects page (Code mode) is showing in place of the session. */
   const [showProjects, setShowProjects] = useState(false);
+  /** The Tasks page (Jira / Linear / GitHub issues) is showing in place of the session. */
+  const [showTasks, setShowTasks] = useState(false);
   /** The Home (welcome) page: shown when every tab of this mode has been closed. */
   const [home, setHome] = useState(false);
   /** Which mode Home is showing (Home can show a mode that has no open session yet). */
@@ -124,17 +146,22 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   /** Session header ⋯ menu: inline rename and delete confirmation. */
   const [renaming, setRenaming] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  /** Subagents option ("off" | "auto" | "2".."5"), remembered between launches. */
-  const [subagents, setSubagentsRaw] = useState(() => loadPref("localclaw.subagents") ?? "off");
-  const setSubagents = (v: string) => {
-    setSubagentsRaw(v);
-    savePref("localclaw.subagents", v);
-  };
   /** Project folder waiting for "Remove project" confirmation. */
   const [removingProject, setRemovingProject] = useState<string | null>(null);
+  /** Subagents toggle under the composer ("auto" = on, "off"), remembered between launches. */
+  const [subagents, setSubagentsRaw] = useState(() => (loadPref("localclaw.subagents") === "off" || !loadPref("localclaw.subagents") ? "off" : "auto"));
+  const setSubagents = (v: string) => {
+    const next = v === "off" ? "off" : "auto";
+    setSubagentsRaw(next);
+    savePref("localclaw.subagents", next);
+  };
+  /** New workspace dialog (the project's folder), and the worktree waiting for "Remove worktree" confirmation. */
+  const [newWorkspace, setNewWorkspace] = useState<string | null>(null);
+  const [removingWorktree, setRemovingWorktree] = useState<{ dir: string; deleteBranch: boolean; busy?: boolean; error?: string } | null>(null);
   /** Any navigation (settings, a session, a new session) also leaves the Projects page. */
   const setShowSettings = (v: SettingsPageId | null) => {
     setShowProjects(false);
+    setShowTasks(false);
     setSubView(null);
     setShowSettingsRaw(v);
   };
@@ -166,7 +193,9 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   const mobile = useIsMobile();
   /** Phones: the sessions drawer (left) and the side-panel sheet (bottom). Separate from the desktop pane state. */
   const [drawer, setDrawer] = useState(false);
-  const [newProject, setNewProject] = useState(false);
+  /** The Create / Clone project dialog (false = closed). */
+  const [newProject, setNewProjectRaw] = useState<false | "create" | "clone">(false);
+  const setNewProject = (v: boolean | "create" | "clone") => setNewProjectRaw(v === true ? "create" : v);
   const [sheet, setSheet] = useState(false);
   const { theme, setTheme, toggle: toggleTheme } = useTheme();
 
@@ -229,6 +258,32 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
 
   const api = typeof window !== "undefined" ? getApi() : undefined;
   const conv = list.find((c) => c.id === activeId) ?? null;
+
+  /** Agent CLIs detected on this computer (Claude Code, Codex, OpenCode, …). */
+  const [agents, setAgents] = useState<AgentInfo[]>([]);
+  useEffect(() => {
+    void api?.agentsStatus?.().then(setAgents).catch(() => {});
+  }, [api]);
+
+  /** How a session runs with a given agent: Claude / Gemini in the chat view (unless Terminal is preferred), others in a terminal. */
+  const agentSetup = (id: string | undefined, surface = settings.agentSurface): Partial<Conversation> => {
+    if (!id || id === "claude") return surface === "terminal" && id === "claude" ? { agent: "claude", provider: "claude" } : { agent: undefined, provider: "claude" };
+    if (CHAT_AGENTS.has(id) && surface !== "terminal") return { agent: undefined, provider: id as ProviderId };
+    return { agent: id, provider: undefined };
+  };
+
+  /** New session with the default agent from Settings (or the same agent as `like`). Code mode only uses agents. */
+  const createConv = (cwd: string | null, model: string, newMode?: AppMode, like?: Conversation) => {
+    const c = create(cwd, model, newMode);
+    if ((newMode ?? "code") !== "code") return c;
+    const setup = like ? { agent: like.agent, provider: like.provider } : agentSetup(settings.defaultAgent || undefined);
+    if (setup.agent || (setup.provider && setup.provider !== "claude")) {
+      const name = setup.agent ? (agents.find((a) => a.id === setup.agent)?.name ?? setup.agent) : undefined;
+      update(c.id, (x) => ({ ...x, ...setup, title: name ?? x.title }));
+      return { ...c, ...setup, title: name ?? c.title };
+    }
+    return c;
+  };
   /** Chat mode is opt-in (Settings → Preferences); off by default, Firecave is coding only. */
   const chatEnabled = settings.chatEnabled === "1";
   const mode: AppMode = !chatEnabled ? "code" : home && homeMode ? homeMode : (conv?.mode ?? "code");
@@ -243,6 +298,27 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
       setHome(true);
     }
   }, [chatEnabled, conv?.mode, home, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** This computer's name and each project folder's git branch / checkout (composer footer and sidebar). */
+  const [hostName, setHostName] = useState("");
+  const [gitInfo, setGitInfo] = useState<Record<string, GitInfo | undefined>>({});
+  /** Bumped after a branch switch so the sidebar and footer re-read git info. */
+  const [gitTick, setGitTick] = useState(0);
+  useEffect(() => {
+    void api?.hostName?.().then(setHostName).catch(() => {});
+  }, [api]);
+  const cwdKey = [...new Set(list.map((c) => c.cwd).filter((d): d is string => !!d))].sort().join("|");
+  useEffect(() => {
+    if (!api?.gitInfo || !cwdKey) return;
+    const load = () =>
+      void Promise.all(cwdKey.split("|").map(async (d) => [d, await api.gitInfo!(d).catch(() => undefined)] as const)).then((pairs) =>
+        setGitInfo(Object.fromEntries(pairs)),
+      );
+    load();
+    // Branches change outside Firecave too: re-check when the window regains focus.
+    window.addEventListener("focus", load);
+    return () => window.removeEventListener("focus", load);
+  }, [api, cwdKey, gitTick, Object.keys(runs).length]); // also after a run ends (the agent may have switched branch)
 
   useEffect(() => {
     api?.getStatus().then(setStatus);
@@ -273,6 +349,24 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
       }));
     },
     [update],
+  );
+
+  /** Why Claude Code turned fast mode off on the last run (shown under the Fast toggle). */
+  const [fastNote, setFastNote] = useState("");
+  const listRef = useRef(list);
+  listRef.current = list;
+  /** Ask Claude Code for the session's context breakdown (`/context`: local, no model call) and keep it on the session. */
+  const refreshContext = useCallback(
+    (convId: string, sid?: string) => {
+      const c = listRef.current.find((x) => x.id === convId);
+      const sessionId = sid ?? c?.sessionId;
+      if (!api?.contextUsage || !c || !sessionId || (c.provider ?? "claude") !== "claude") return;
+      void api
+        .contextUsage({ sessionId, cwd: c.cwd, model: c.model === "default" ? undefined : c.model, mode: c.mode ?? "code" })
+        .then((r) => r && update(convId, (x) => ({ ...x, context: r }), false))
+        .catch(() => {});
+    },
+    [api, update],
   );
 
   const handle = useCallback(
@@ -371,6 +465,12 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
           update(id, (c) => ({ ...c, sessionId: sid }));
         }
         if (ev.is_error && typeof ev.result === "string") patchAssistant(id, (m) => ({ ...m, text: m.text || `Error: ${ev.result}` }));
+        // Fast mode was asked for but the CLI turned it off: say why next to the toggle.
+        if (typeof ev.fast_mode_state === "string") {
+          const why = typeof ev.fast_mode_disabled_reason === "string" ? ev.fast_mode_disabled_reason : "";
+          setFastNote(ev.fast_mode_state === "off" && why && why !== "sdk_opt_in_required" ? FAST_REASONS[why] ?? `Fast mode is off (${why.replace(/_/g, " ")})` : "");
+        }
+        if (typeof ev.session_id === "string") refreshContext(id, ev.session_id);
         const u = ev.usage as { input_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number; output_tokens?: number } | undefined;
         const cost = typeof ev.total_cost_usd === "number" ? ev.total_cost_usd : 0;
         if (u) {
@@ -393,7 +493,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
         }
       }
     },
-    [patchAssistant, patchTool, update, ownedRef],
+    [patchAssistant, patchTool, update, ownedRef, refreshContext],
   );
 
   useEffect(() => api?.onRunMessage(handle), [api, handle]);
@@ -480,7 +580,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
     });
   }, [api]);
 
-  async function run(c: Conversation, prompt: string, sessionId: string | undefined, allowedTools?: string[]) {
+  async function run(c: Conversation, prompt: string, sessionId: string | undefined, allowedTools?: string[], images?: PromptImage[]) {
     if (!api) return;
     const id = uid();
     runsRef.current.set(id, c.id);
@@ -505,8 +605,10 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
       sessionId,
       mode: c.mode ?? "code",
       effort: c.effort && (c.effort as string) !== "default" ? (c.effort as Effort) : undefined,
+      fast: (c.provider ?? "claude") === "claude" && c.fast ? true : undefined,
       allowedTools,
-      permissionMode: (settings.permissionMode as "acceptEdits" | "default" | "plan") || "acceptEdits",
+      images: images?.length ? images : undefined,
+      permissionMode: (settings.permissionMode as "auto" | "acceptEdits" | "default" | "plan") || "auto",
     });
     if (!res.ok) {
       endRun(id);
@@ -515,32 +617,75 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   }
 
   function send() {
-    const prompt = input.trim();
-    if (!prompt || runId || !conv || busyHere) return;
+    const typed = input.trim();
+    const pics = images;
+    if ((!typed && !pics.length) || runId || !conv || busyHere) return;
+    // Images go to Claude as "Image #1", "Image #2"…, the same numbers the thumbnails showed.
+    const prompt = typed || (pics.length === 1 ? "See the attached image." : "See the attached images.");
     setInput("");
-    const title = (c: Conversation) => (c.messages.length === 0 ? prompt.slice(0, 48) : c.title);
+    setImages([]);
+    const title = (c: Conversation) => (c.messages.length === 0 ? (typed || (pics.length === 1 ? "Image" : `${pics.length} images`)).slice(0, 48) : c.title);
     update(conv.id, (c) => ({
       ...c,
       title: title(c),
       messages: [
         ...c.messages,
-        { id: uid(), role: "user", text: prompt, tools: [] },
+        { id: uid(), role: "user", text: typed, tools: [], images: pics.length ? pics.map((x) => x.preview) : undefined },
         { id: uid(), role: "assistant", text: "", tools: [] },
       ],
     }));
-    void run(conv, withSubagents(prompt), conv.sessionId);
+    void run(conv, withSubagents(prompt), conv.sessionId, undefined, pics.map((x) => ({ mediaType: x.mediaType, data: x.data })));
   }
 
-  /** Add the subagent instruction to what the CLI receives (the message shown in the chat stays as typed). */
+  /** Read pasted / dropped / picked images: the full image for Claude and a small JPEG preview for the chat. */
+  async function addImages(files: File[]) {
+    const room = 8 - images.length;
+    if (room <= 0) {
+      setLog((l) => [...l, "Up to 8 images per message"]);
+      return 0;
+    }
+    const read = (f: File) =>
+      new Promise<string>((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result));
+        r.onerror = () => reject(r.error);
+        r.readAsDataURL(f);
+      });
+    const preview = (url: string) =>
+      new Promise<string>((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          const k = Math.min(1, 320 / Math.max(img.width, img.height));
+          const cv = document.createElement("canvas");
+          cv.width = Math.max(1, Math.round(img.width * k));
+          cv.height = Math.max(1, Math.round(img.height * k));
+          cv.getContext("2d")?.drawImage(img, 0, 0, cv.width, cv.height);
+          resolve(cv.toDataURL("image/jpeg", 0.8));
+        };
+        img.onerror = () => resolve(url);
+        img.src = url;
+      });
+    const added: AttachedImage[] = [];
+    for (const f of files.slice(0, room)) {
+      if (f.size > 5 * 1024 * 1024) {
+        setLog((l) => [...l, `${f.name || "Image"} is larger than 5 MB`]);
+        continue;
+      }
+      const url = await read(f);
+      const m = /^data:(image\/(?:png|jpeg|gif|webp));base64,(.*)$/.exec(url);
+      if (!m) continue;
+      added.push({ id: uid(), name: f.name || "Pasted image", mediaType: m[1] as PromptImage["mediaType"], data: m[2], preview: await preview(url) });
+    }
+    if (added.length) setImages((cur) => [...cur, ...added].slice(0, 8));
+    return added.length;
+  }
+
+  /** Subagents on: add the instruction to what the CLI receives (the message shown in the chat stays as typed). */
   function withSubagents(prompt: string): string {
-    if ((conv?.provider ?? "claude") !== "claude" || (conv?.mode ?? "code") !== "code" || !subagents || subagents === "off") return prompt;
-    const how =
-      subagents === "auto"
-        ? "Split this work across parallel subagents (the Agent / Task tool) wherever the parts are independent; choose how many is useful."
-        : `Split this work across exactly ${subagents} parallel subagents (the Agent / Task tool).`;
+    if (subagents === "off" || (conv?.provider ?? "claude") !== "claude" || (conv?.mode ?? "code") !== "code") return prompt;
     return `${prompt}
 
-[Firecave: ${how} Launch them in a single message so they run concurrently, give each a short clear description and a self-contained task, then combine their results into one answer.]`;
+[Firecave: Split this work across parallel subagents (the Agent / Task tool) wherever the parts are independent; choose how many is useful. Launch them in a single message so they run concurrently, give each a short clear description and a self-contained task, then combine their results into one answer.]`;
   }
 
   function regenerate() {
@@ -609,9 +754,9 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   function setFolder(f: string | null) {
     if (!conv) return;
     // From Home (or while this session is working) always start a fresh session, so it opens as a new tab.
-    if (home || runId) create(f, conv.model, f ? "code" : mode);
-    else if (conv.messages.length === 0) update(conv.id, (c) => ({ ...c, cwd: f, mode: f ? "code" : c.mode }));
-    else create(f, conv.model); // a project change starts a new conversation (new Claude session)
+    if (home || runId) createConv(f, conv.model, f ? "code" : mode);
+    else if (conv.messages.length === 0 && !conv.agent) update(conv.id, (c) => ({ ...c, cwd: f, mode: f ? "code" : c.mode }));
+    else createConv(f, conv.model, undefined, conv); // a project change starts a new conversation (new Claude session)
   }
 
   const provider: ProviderId = conv?.provider ?? "claude";
@@ -623,7 +768,12 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   const busyHere = !!conv && busyIds.includes(conv.id);
   const busyElsewhere = busyHere && !running;
 
+  // First launch on this computer: the setup flow (default agent, surface, theme, project folder).
+  if (!isRemote() && settings.onboardingDone !== "1") return <Onboarding settings={settings} onSetting={onSetting} theme={theme} onTheme={setTheme} onDone={() => {}} />;
   if (!loaded || !conv || !booted) return <div className="h-screen bg-deep" />;
+
+  /** Open terminal-agent sessions of this mode (kept mounted so their agent keeps running while another tab shows). */
+  const agentTabs = list.filter((c) => c.agent && (openTabs.includes(c.id) || c.id === conv.id) && !(home || showProjects || showTasks || showSettings || subView));
 
   const lastIdx = conv.messages.length - 1;
   const empty = conv.messages.length === 0;
@@ -740,7 +890,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
       onStop={() => runId && api?.cancelRun(runId)}
       running={running}
       disabled={!ready || busyElsewhere}
-      placeholder={busyElsewhere ? "Claude is working on this session from another device…" : ready ? undefined : provider === "gemini" ? (provStatus?.installed ? "Gemini CLI is not signed in: run `gemini` in a terminal once" : "Gemini CLI not found") : "Claude Code is not ready"}
+      placeholder={busyElsewhere ? "Claude is working on this session from another device…" : ready ? undefined : provider === "gemini" ? (provStatus?.installed ? "Gemini CLI is not signed in: run `gemini` in a terminal once" : "Gemini CLI not found") : status === null ? "Checking Claude Code…" : !status.installed ? "Claude Code not found: install it, then reopen Firecave" : "Claude Code is not signed in: run `claude auth login` in a terminal"}
       cwd={conv.cwd}
       onPickFolder={pickFolder}
       model={conv.model}
@@ -754,12 +904,35 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
           update(next.id, (c) => ({ ...c, provider: prov }));
         } else update(conv.id, (c) => ({ ...c, model: m, provider: prov, sessionId: prov !== provider ? undefined : c.sessionId }));
       }}
-      permission={settings.permissionMode || "acceptEdits"}
+      permission={settings.permissionMode || "auto"}
       onPermission={(v) => onSetting("permissionMode", v)}
       mode={mode}
       onMode={chatEnabled ? switchMode : undefined}
       effort={conv.effort ?? "default"}
       onEffort={(e) => update(conv.id, (c) => ({ ...c, effort: e as Effort }))}
+      images={images.map(({ id, name, preview }) => ({ id, name, preview }))}
+      onAddImages={provider === "claude" ? addImages : undefined}
+      onRemoveImage={(id) => setImages((cur) => cur.filter((x) => x.id !== id))}
+      subagents={subagents}
+      onSubagents={mode === "code" && provider === "claude" ? setSubagents : undefined}
+      fast={!!conv.fast}
+      onFast={(v) => update(conv.id, (c) => ({ ...c, fast: v || undefined }))}
+      fastNote={conv.fast ? fastNote : undefined}
+      footer={
+        mode === "code" ? (
+          <ComposerFooter
+            host={hostName}
+            cwd={conv.cwd}
+            git={conv.cwd ? gitInfo[conv.cwd] : null}
+            recent={recent}
+            onPickFolder={() => void pickFolder()}
+            onPick={setFolder}
+            onNone={() => setFolder(null)}
+            onReveal={api?.projectReveal ? (dir) => void api.projectReveal!(dir).catch(() => {}) : undefined}
+            onBranchSwitched={() => setGitTick((n) => n + 1)}
+          />
+        ) : undefined
+      }
       limit={fiveHour}
       onAttach={
         api?.selectFiles
@@ -784,8 +957,6 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
             }
           : undefined
       }
-      subagents={subagents}
-      onSubagents={mode === "code" && provider === "claude" ? setSubagents : undefined}
       project={empty && <ProjectPicker inline cwd={conv.cwd} recent={recent} onPick={setFolder} onBrowse={pickFolder} onNone={() => setFolder(null)} />}
     />
   );
@@ -795,7 +966,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   const project = conv.cwd ? (conv.cwd.split(/[\\/]/).pop() ?? conv.cwd) : null;
 
   const newSession = () => {
-    create(mode === "code" ? settings.defaultDir || conv.cwd : null, conv.model, mode);
+    createConv(mode === "code" ? settings.defaultDir || conv.cwd : null, conv.model, mode);
     setShowSettings(null);
   };
 
@@ -806,7 +977,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
       if (!c.cwd || (c.mode ?? "code") !== "code") continue;
       const p = m.get(c.cwd) ?? { dir: c.cwd, count: 0, last: 0, running: false };
       p.last = Math.max(p.last, c.updatedAt);
-      if (c.messages.length > 0) p.count++;
+      if (c.messages.length > 0 || c.agent) p.count++;
       if (busyIds.includes(c.id)) p.running = true;
       m.set(c.cwd, p);
     }
@@ -824,10 +995,25 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
       projects={projectSummaries}
       onOpen={openInProject}
       onNewProject={canCreate ? () => setNewProject(true) : undefined}
+      onCloneProject={api?.projectClone ? () => setNewProject("clone") : undefined}
       onOpenFolder={canCreate ? () => void pickFolder().then(() => setShowSettings(null)) : undefined}
       onReveal={api?.projectReveal ? (dir: string) => void api.projectReveal!(dir).catch((e: unknown) => setLog((l) => [...l, String(e)])) : undefined}
       onRemove={setRemovingProject}
       onBack={() => setShowProjects(false)}
+    />
+  );
+
+  /** Tasks: start a session in the current project with the issue as the first message (left in the box to review). */
+  const tasksPage = (
+    <TasksPage
+      mobile={mobile}
+      onBack={() => setShowTasks(false)}
+      onConnect={() => setShowSettings("extensions")}
+      onStart={(issue) => {
+        createConv(mode === "code" ? ((conv.mode ?? "code") === "code" && conv.cwd) || settings.defaultDir || null : null, conv.model, "code");
+        setInput(issuePrompt(issue));
+        setShowSettings(null);
+      }}
     />
   );
 
@@ -844,12 +1030,119 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
     projectsOpen: showProjects,
     onStar: (id: string, starred: boolean) => update(id, (c) => ({ ...c, starred: starred || undefined }), false),
     onNewInFolder: mode === "code" ? openInProject : undefined,
+    gitInfo,
+    onAddProject:
+      mode === "code" && canCreate
+        ? (kind: AddProjectKind) => {
+            setDrawer(false);
+            if (kind === "browse") void pickFolder().then(() => setShowSettings(null));
+            else setNewProject(kind);
+          }
+        : undefined,
+    onRevealProject: api?.projectReveal ? (dir: string) => void api.projectReveal!(dir).catch((e: unknown) => setLog((l) => [...l, String(e)])) : undefined,
+    onRemoveProject: setRemovingProject,
+    onNewWorkspace: api?.gitWorktreeAdd && mode === "code" ? (dir: string) => (setDrawer(false), setNewWorkspace(dir)) : undefined,
+    onRemoveWorktree: api?.gitWorktreeRemove ? (dir: string) => setRemovingWorktree({ dir, deleteBranch: false }) : undefined,
+    onTasks:
+      mode === "code"
+        ? () => {
+            setShowSettingsRaw(null);
+            setShowProjects(false);
+            setSubView(null);
+            setShowTasks(true);
+            setDrawer(false);
+          }
+        : undefined,
+    tasksOpen: showTasks,
   };
+
+  /** Start a session on a task right away (new workspaces): the user's message and an empty reply, then the run. */
+  const startTask = (c: Conversation, prompt: string) => {
+    if (c.agent) return; // terminal agents take their task in the terminal
+    update(c.id, (x) => ({
+      ...x,
+      title: prompt.slice(0, 48),
+      messages: [...x.messages, { id: uid(), role: "user", text: prompt, tools: [] }, { id: uid(), role: "assistant", text: "", tools: [] }],
+    }));
+    void run({ ...c, title: prompt.slice(0, 48) }, prompt, undefined);
+  };
+
+  const workspaceDialogs = (
+    <>
+      <NewWorkspaceDialog
+        dir={newWorkspace}
+        projects={[...new Set(projectSummaries.map((p) => gitInfo[p.dir]?.mainRoot ?? p.dir))]}
+        onAddProject={canCreate ? (kind) => (setNewWorkspace(null), setNewProject(kind)) : undefined}
+        onOpenChange={(o) => !o && setNewWorkspace(null)}
+        onCreated={(paths, task) => {
+          setGitTick((n) => n + 1);
+          const made = paths.map((dir) => createConv(dir, conv.model, "code"));
+          setOpenTabs((t) => [...t, ...made.map((c) => c.id).filter((id) => !t.includes(id))]);
+          setShowSettings(null);
+          if (task) for (const c of made) startTask(c, task);
+        }}
+      />
+      <Dialog open={!!removingWorktree} onOpenChange={(o) => !o && !removingWorktree?.busy && setRemovingWorktree(null)}>
+        <DialogContent className="sm:max-w-[440px]">
+          <DialogHeader>
+            <DialogTitle>Remove worktree?</DialogTitle>
+            <DialogDescription>
+              The folder <bdi className="font-mono text-[12px] text-foreground">{removingWorktree?.dir.split(/[\\/]/).filter(Boolean).pop()}</bdi> is deleted from your
+              computer and its {list.filter((c) => c.cwd === removingWorktree?.dir).length} session(s) are removed from Firecave. Commits stay in the repository.
+            </DialogDescription>
+          </DialogHeader>
+          <label className="flex items-center gap-2 text-[13px] text-foreground">
+            <input
+              type="checkbox"
+              checked={!!removingWorktree?.deleteBranch}
+              onChange={(e) => setRemovingWorktree((r) => r && { ...r, deleteBranch: e.target.checked })}
+              className="size-3.5 accent-current"
+            />
+            Also delete its branch <span className="text-faint">(only if it&apos;s merged)</span>
+          </label>
+          {removingWorktree?.error && <p className="text-[12px] leading-4 text-destructive">{removingWorktree.error}</p>}
+          <DialogFooter>
+            <Btn variant="ghost" disabled={removingWorktree?.busy} onClick={() => setRemovingWorktree(null)}>
+              Cancel
+            </Btn>
+            <Btn
+              variant="danger"
+              disabled={removingWorktree?.busy}
+              onClick={async () => {
+                const r = removingWorktree;
+                if (!r || !api?.gitWorktreeRemove) return;
+                setRemovingWorktree({ ...r, busy: true, error: undefined });
+                try {
+                  const res = await api.gitWorktreeRemove(r.dir, r.deleteBranch);
+                  const ids = list.filter((c) => c.cwd === r.dir && !runs[c.id]).map((c) => c.id);
+                  if (ids.includes(activeId ?? "")) quietPick.current = true;
+                  setOpenTabs((t) => t.filter((x) => !ids.includes(x)));
+                  for (const id of ids) remove(id);
+                  if (ids.includes(activeId ?? "") && !home) {
+                    setHomeMode(mode);
+                    setHome(true);
+                  }
+                  if (res.note) setLog((l) => [...l, res.note!]);
+                  setGitTick((n) => n + 1);
+                  setRemovingWorktree(null);
+                } catch (e) {
+                  setRemovingWorktree({ ...r, busy: false, error: e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "") : String(e) });
+                }
+              }}
+            >
+              {removingWorktree?.busy ? "Removing…" : "Remove"}
+            </Btn>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
 
   const newProjectDialog = (
     <NewProjectDialog
-      open={newProject}
-      onOpenChange={setNewProject}
+      open={!!newProject}
+      initialKind={newProject || "create"}
+      onOpenChange={(o) => setNewProject(o)}
       onCreated={(dir, note) => {
         setFolder(dir);
         setShowSettings(null);
@@ -866,7 +1159,9 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
       <TooltipProvider delay={300}>
         {/* Phone layout: full-bleed session, 48px header, composer pinned to the bottom above the safe area. */}
         <div data-layout="mobile" className="flex h-[var(--app-height,100dvh)] flex-col overflow-hidden bg-background text-foreground">
-          {showProjects && !showSettings ? (
+          {showTasks && !showSettings ? (
+            <div className="flex min-h-0 flex-1 flex-col bg-deep pt-safe pr-safe pb-safe pl-safe">{tasksPage}</div>
+          ) : showProjects && !showSettings ? (
             <div className="flex min-h-0 flex-1 flex-col bg-deep pt-safe pr-safe pb-safe pl-safe">{projectsPage}</div>
           ) : showSettings ? (
             <div className="flex min-h-0 flex-1 flex-col bg-deep pt-safe pr-safe pb-safe pl-safe">
@@ -938,6 +1233,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
           )}
 
           {newProjectDialog}
+        {workspaceDialogs}
           <MobileDrawer side="left" open={drawer} onOpenChange={setDrawer} label="Sessions">
             <Sidebar
               mobile
@@ -990,6 +1286,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
     <TooltipProvider delay={300}>
       <div className="flex h-screen flex-col overflow-hidden bg-deep p-px text-foreground">
         {newProjectDialog}
+        {workspaceDialogs}
         <Dialog open={!!removingProject} onOpenChange={(o) => !o && setRemovingProject(null)}>
           <DialogContent className="sm:max-w-[420px]">
             <DialogHeader>
@@ -1059,7 +1356,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
           onClose={closeTab}
           onCloseTabs={closeTabs}
           onNew={() => {
-            create(mode === "code" ? settings.defaultDir || conv.cwd : null, conv.model, mode);
+            createConv(mode === "code" ? settings.defaultDir || conv.cwd : null, conv.model, mode);
             setShowSettings(null);
           }}
           onToggleSidebar={() => setSidebar((s) => !s)}
@@ -1089,7 +1386,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
                 theme={theme}
                 onSelect={openSession}
                 onNew={() => {
-                  create(mode === "code" ? settings.defaultDir || conv.cwd : null, conv.model, mode);
+                  createConv(mode === "code" ? settings.defaultDir || conv.cwd : null, conv.model, mode);
                   setShowSettings(null);
                 }}
                 onDelete={(id) => {
@@ -1108,7 +1405,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
             </div>
           )}
 
-          {subView && !showSettings && !showProjects && (() => {
+          {subView && !showSettings && !showProjects && !showTasks && (() => {
             const sub = parseSub(subView);
             const parent = sub ? list.find((c) => c.id === sub.convId) : undefined;
             return parent && sub ? findTool(parent, sub.toolId) : undefined;
@@ -1127,7 +1424,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
                 );
               })()}
             </div>
-          ) : home && !showProjects && !showSettings ? (
+          ) : home && !showProjects && !showTasks && !showSettings ? (
             <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-[10px] bg-background shadow-raised">
               <HomePage
                 mode={mode}
@@ -1135,9 +1432,10 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
                 projects={projectSummaries}
                 busyIds={busyIds}
                 onOpenSession={openSession}
-                onNewSession={() => create(mode === "code" ? ((conv.mode ?? "code") === "code" && conv.cwd) || settings.defaultDir || null : null, conv.model, mode)}
+                onNewSession={() => createConv(mode === "code" ? ((conv.mode ?? "code") === "code" && conv.cwd) || settings.defaultDir || null : null, conv.model, mode)}
                 onOpenProject={openInProject}
                 onNewProject={canCreate ? () => setNewProject(true) : undefined}
+                onCloneProject={api?.projectClone ? () => setNewProject("clone") : undefined}
                 onOpenFolder={canCreate ? () => void pickFolder() : undefined}
                 onOpenSettings={() => setShowSettings("preferences")}
                 onOpenHelp={() => window.open("https://github.com/tahmidly/firecave#readme", "_blank", "noopener")}
@@ -1152,6 +1450,8 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
                 }}
               />
             </div>
+          ) : showTasks && !showSettings ? (
+            <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-[10px] bg-background shadow-raised">{tasksPage}</div>
           ) : showProjects && !showSettings ? (
             <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-[10px] bg-background shadow-raised">{projectsPage}</div>
           ) : showSettings ? (
@@ -1168,6 +1468,13 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
           ) : (
             <>
               <div data-slot="session-frame" className="relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-[10px] bg-background shadow-raised">
+                {/* Terminal agents (Codex, OpenCode, …): every open one stays alive in the background, the current one shows. */}
+                {agentTabs.map((c) => (
+                  <div key={c.id} className={c.id === conv.id ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
+                    <AgentTerminalSession agent={c.agent!} agentName={agents.find((a) => a.id === c.agent)?.name ?? c.agent!} cwd={c.cwd} />
+                  </div>
+                ))}
+                {!conv.agent && (<>
                 {!empty && (
                 <header data-slot="session-header" className="flex h-12 shrink-0 items-center pr-3 pl-2.5">
                   <div className="flex min-w-0 flex-1 items-center text-[13px] leading-4 tracking-[-0.04px]">
@@ -1259,23 +1566,16 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
                     {!ready && status != null && <span className="mr-2 text-[13px] text-destructive">{status.installed ? "Not signed in" : "Claude Code not found"}</span>}
                     {/* opencode's context readout (ghost-muted Button, 0 6px, faint text): ring + tokens; opens the Context tab
                         and stays pressed while it is the open tab. */}
-                    <button
-                      onClick={() => {
+                    {/* Orca-style context readout: hover for the per-category breakdown (Claude Code's /context). */}
+                    <ContextPopover
+                      report={conv.context}
+                      stats={usage}
+                      onOpen={() => !running && refreshContext(conv.id)}
+                      onDetails={() => {
                         setPanel(true);
                         setPanelRequest({ kind: "context", n: Date.now() });
                       }}
-                      aria-label="Context usage"
-                      aria-expanded={panel && panelRequest?.kind === "context"}
-                      className="flex h-7 items-center gap-2 rounded-[6px] px-1.5 text-[13px] font-[440] leading-5 whitespace-nowrap text-faint tabular-nums outline-none transition-colors hover:bg-accent hover:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:bg-pressed active:text-muted-foreground aria-expanded:bg-pressed aria-expanded:text-foreground"
-                      title={
-                        usage
-                          ? `${usage.tokens.toLocaleString()} tokens${usage.contextWindow ? ` of ${usage.contextWindow.toLocaleString()}` : ""} · ${usage.cost.toFixed(2)} so far`
-                          : "No usage yet: figures appear after the first reply"
-                      }
-                    >
-                      <ContextRing value={usage?.contextWindow ? usage.tokens / usage.contextWindow : 0} />
-                      {!usage ? 0 : usage.tokens >= 1000 ? `${Math.round(usage.tokens / 1000)}k` : usage.tokens}
-                    </button>
+                    />
                     {mode === "code" && !panel && (
                       <IconButton onClick={() => setPanel(true)} aria-label="Show panel" className="hidden lg:inline-flex">
                         <Icon name="layout-right" />
@@ -1291,6 +1591,13 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
                     <div className="flex min-h-full flex-col items-center justify-center px-4 pb-24">
                       <Wordmark className="mb-9 w-[560px] max-w-[70%] text-layer-4 dark:text-layer-3" />
                       <div className="w-full max-w-[880px]">
+                        {mode === "code" && agents.some((a) => a.installed && a.id !== "claude") && (
+                          <AgentChooser agents={agents} current={conv.agent ?? (conv.provider && conv.provider !== "claude" && !conv.provider.startsWith("api:") ? conv.provider : "claude")} onPick={(id) => {
+                            const setup = agentSetup(id);
+                            const name = setup.agent ? (agents.find((a) => a.id === id)?.name ?? id) : undefined;
+                            update(conv.id, (c) => ({ ...c, ...setup, title: name ?? c.title }));
+                          }} />
+                        )}
                         {composer}
 
                       </div>
@@ -1312,6 +1619,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
                 )}
 
                 {!empty && composer}
+                </>)}
 
               </div>
 
@@ -1338,15 +1646,29 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   );
 }
 
-/** opencode's context usage ring: a faint track with the used share drawn in the icon colour. */
-function ContextRing({ value }: { value: number }) {
-  const r = 5.5;
-  const c = 2 * Math.PI * r;
-  const v = Math.max(0, Math.min(1, value));
+/** Empty session: which agent runs it. Claude Code / Gemini use the chat view, other agents open in a terminal. */
+function AgentChooser({ agents, current, onPick }: { agents: AgentInfo[]; current: string; onPick: (id: string) => void }) {
+  const installed = agents.filter((a) => a.installed && a.terminal);
+  const cur = agents.find((a) => a.id === current);
   return (
-    <svg viewBox="0 0 14 14" className="size-3.5 shrink-0 -rotate-90" aria-hidden>
-      <circle cx="7" cy="7" r={r} fill="none" stroke="var(--border-strong)" strokeWidth="1.5" />
-      {v > 0 && <circle cx="7" cy="7" r={r} fill="none" stroke={v > 0.85 ? "var(--warning)" : "var(--icon)"} strokeWidth="1.5" strokeDasharray={`${v * c} ${c}`} strokeLinecap="round" />}
-    </svg>
+    <div className="mb-2 flex items-center gap-1.5 px-1 text-[12px] text-faint">
+      <span>Agent</span>
+      <DropdownMenu>
+        <DropdownMenuTrigger className="flex h-6 items-center gap-1 rounded-[6px] px-1.5 text-muted-foreground outline-none hover:bg-accent hover:text-foreground data-[popup-open]:bg-accent">
+          <AgentGlyph agent={current} size={13} />
+          <span>{cur?.name ?? "Claude Code"}</span>
+          <Icon name="chevron-down" size={12} />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="w-64">
+          {installed.map((a) => (
+            <DropdownMenuItem key={a.id} onClick={() => onPick(a.id)}>
+              <AgentGlyph agent={a.id} size={14} />
+              <span className="min-w-0 flex-1 truncate">{a.name}</span>
+              <span className="text-[11px] text-faint">{CHAT_AGENTS.has(a.id) ? "Chat" : "Terminal"}</span>
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
   );
 }

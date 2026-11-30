@@ -44,10 +44,10 @@ export function Welcome({ mode, cwd, onPick }: { mode: "chat" | "code"; cwd: str
             key={s.title}
             type="button"
             onClick={() => onPick(s.prompt)}
-            className="group flex h-9 min-w-0 items-center gap-2 rounded-[6px] px-2 text-left text-[13px] leading-5 outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring max-md:h-11 max-md:gap-3 max-md:rounded-[8px] max-md:text-[15px] max-md:active:bg-accent"
+            className="group flex h-9 min-w-0 items-center gap-2 rounded-md px-2 text-left text-[13px] leading-5 outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring max-md:h-11 max-md:gap-3 max-md:rounded-[8px] max-md:text-[15px] max-md:active:bg-accent"
           >
             <Icon name={s.icon} className="shrink-0 text-faint group-hover:text-foreground" />
-            <span className="shrink-0 font-[530] text-foreground max-md:min-w-0 max-md:shrink max-md:truncate">{s.title}</span>
+            <span className="shrink-0 font-medium text-foreground max-md:min-w-0 max-md:shrink max-md:truncate">{s.title}</span>
             <span className="min-w-0 truncate text-faint max-md:hidden">{s.prompt}</span>
           </button>
         ))}

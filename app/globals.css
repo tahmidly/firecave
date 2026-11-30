@@ -4,8 +4,14 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* Fonts used by opencode, bundled locally (Inter and IBM Plex Mono, SIL Open Font License).
-   opencode's code font is OpenMono; it is used when installed, IBM Plex Mono otherwise. */
+/* Orca's UI font, Geist (Vercel, SIL Open Font License), bundled locally; Inter and IBM Plex Mono stay as fallbacks. */
+@font-face {
+  font-family: "Geist";
+  src: url("/fonts/Geist-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
 @font-face {
   font-family: "Inter";
   src: url("/fonts/Inter.ttf") format("truetype");
@@ -29,21 +35,25 @@
 }
 
 @theme inline {
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans: "Geist", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-heading: var(--font-sans);
-  --font-mono: "OpenMono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  --font-mono: "SF Mono", SFMono-Regular, ui-monospace, "Cascadia Code", Menlo, Consolas, "IBM Plex Mono", "Liberation Mono", monospace;
 
-  /* opencode type scale: 13 / 14 / 16 / 20, weights 440 / 530 / 670. */
+  /* Type scale 13 / 14 / 16 / 20 plus Orca's 2xs (11px) and 3xs (10px); Orca's standard weights. */
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: calc(1 / 0.6875);
+  --text-3xs: 0.625rem;
+  --text-3xs--line-height: calc(0.875 / 0.625);
   --text-sm: 13px;
   --text-sm--line-height: 20px;
   --text-base: 14px;
   --text-base--line-height: 150%;
   --text-lg: 16px;
   --text-xl: 20px;
-  --font-weight-normal: 440;
-  --font-weight-medium: 530;
-  --font-weight-semibold: 670;
-  --font-weight-bold: 670;
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
   --tracking-tight: -0.16px;
   --tracking-tightest: -0.32px;
 
@@ -59,6 +69,9 @@
   --color-input: var(--input);
   --color-border: var(--border);
   --color-border-muted: var(--border-muted);
+  /* Orca menu surface: hairline outline and separators (light 7% black, dark 9-10% white). */
+  --color-menu-border: var(--menu-border);
+  --color-menu-separator: var(--menu-separator);
   --color-border-strong: var(--border-strong);
   --color-destructive: var(--destructive);
   --color-accent-foreground: var(--accent-foreground);
@@ -104,15 +117,15 @@
   --shadow-overlay: var(--elev-overlay);
   --shadow-input: var(--elev-input);
 
-  /* opencode radii: 2 / 4 / 6 / 8 / 10, dialogs 12. */
-  --radius-xs: 0.125rem;
-  --radius-sm: 0.25rem;
-  --radius-md: 0.375rem;
-  --radius-lg: 0.5rem;
-  --radius-xl: 0.625rem;
-  --radius-2xl: 0.75rem;
-  --radius-3xl: 1rem;
-  --radius-4xl: 1.5rem;
+  /* Orca radii (--radius 0.625rem): xs 4 / sm 6 / md 8 / lg 10 / xl 14 / 2xl 18. */
+  --radius-xs: 0.25rem;
+  --radius-sm: 0.375rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.625rem;
+  --radius-xl: 0.875rem;
+  --radius-2xl: 1.125rem;
+  --radius-3xl: 1.375rem;
+  --radius-4xl: 1.625rem;
 }
 
 /* opencode's default ("v2") desktop theme, adapted from opencode (MIT, see THIRD_PARTY_NOTICES.md):
@@ -120,7 +133,7 @@
    instead of hard borders. Firecave's token names are kept and mapped onto opencode's semantic tokens. */
 :root {
   color-scheme: light;
-  --radius: 0.5rem;
+  --radius: 0.625rem;
 
   /* opencode palette (subset of packages/ui/src/styles/tokens/colors.css) */
   --v2-grey-50: #ffffff;
@@ -143,80 +156,82 @@
   --v2-blue-700: #0b34f4;
 
   /* Surfaces */
-  --deep: #fafafa; /* bg-deep: the window behind the panels */
+  --deep: #f5f5f5; /* bg-deep: the window behind the panels */
   --background: #ffffff; /* bg-base: the panels */
   --layer-1: #fafafa; /* bg-layer-01: menus, tooltips, dialogs */
-  --layer-2: #f2f2f2; /* bg-layer-02 */
-  --layer-3: #eeeeee; /* bg-layer-03 */
-  --layer-4: #dbdbdb; /* bg-layer-04 */
+  --layer-2: #f5f5f5; /* bg-layer-02 */
+  --layer-3: #eaeaea; /* bg-layer-03 */
+  --layer-4: #d4d4d4; /* bg-layer-04 */
   --card: #ffffff;
-  --card-foreground: #161616;
-  --popover: #fafafa;
-  --popover-foreground: #161616;
+  --card-foreground: #0a0a0a;
+  --popover: #ffffff;
+  --popover-foreground: #0a0a0a;
   --btn-neutral: #ffffff;
-  --contrast: #242424;
-  --contrast-fg: #ffffff;
-  --icon-button-contrast: #242424;
+  --contrast: #171717;
+  --contrast-fg: #fafafa;
+  --icon-button-contrast: #171717;
 
   /* Text and icons */
-  --foreground: #161616; /* text-base */
-  --muted-foreground: #5c5c5c; /* text-muted */
-  --faint: #808080; /* text-faint */
+  --foreground: #0a0a0a; /* text-base */
+  --muted-foreground: #696969; /* text-muted */
+  --faint: #8a8a8a; /* text-faint */
   --link: #3b5cf6; /* text-accent */
   --link-hover: #0b34f4;
-  --icon: #3a3a3a;
-  --icon-muted: #808080;
-  --icon-faint: #aeaeae;
+  --icon: #404040;
+  --icon-muted: #8a8a8a;
+  --icon-faint: #b4b4b4;
 
   /* Accent (opencode's blue) */
   --primary: #3b5cf6;
   --primary-foreground: #ffffff;
-  --secondary: #f2f2f2;
-  --secondary-foreground: #161616;
-  --muted: #f2f2f2;
+  --secondary: #f5f5f5;
+  --secondary-foreground: #171717;
+  --muted: #f5f5f5;
 
   /* Overlays: hover and pressed tints laid over any surface */
-  --accent: #0000000a; /* overlay-hover */
-  --accent-foreground: #161616;
-  --pressed: #00000014; /* overlay-pressed */
+  --accent: #00000012; /* overlay-hover */
+  --accent-foreground: #171717;
+  --pressed: #0000001a; /* overlay-pressed */
   --contrast-hover: #ffffff1f;
   --contrast-pressed: #ffffff3d;
-  --scrim: #00000066;
+  --scrim: #0000008c;
 
   /* Borders */
-  --border: #0000001a; /* border-base */
-  --border-muted: #00000014;
-  --border-strong: #00000033;
-  --input: #00000024;
-  --ring: #7698fd; /* border-focus */
+  --border: #e5e5e5; /* border-base */
+  --border-muted: #0000000f;
+  --menu-border: rgb(0 0 0 / 0.07);
+  --menu-separator: rgb(0 0 0 / 0.07);
+  --border-strong: #d4d4d4;
+  --input: #e5e5e5;
+  --ring: #a1a1a1; /* border-focus */
 
   /* States */
-  --destructive: #b82d35;
+  --destructive: #e40014;
   --destructive-bg: #fcecebff;
-  --success: #198b43;
+  --success: #16a34a;
   --success-bg: #e7f9ea;
-  --warning: #cb9f34;
+  --warning: #d4a300;
   --warning-bg: #fefaec;
   --info: #3250df;
   --info-bg: #ecf1fe;
 
   /* Sidebar (sits on the deep background) */
-  --sidebar: #fafafa;
-  --sidebar-foreground: #161616;
-  --sidebar-primary: #3b5cf6;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #0000000a;
-  --sidebar-accent-foreground: #161616;
-  --sidebar-border: #00000014;
-  --sidebar-ring: #7698fd;
+  --sidebar: #f5f5f5;
+  --sidebar-foreground: #0a0a0a;
+  --sidebar-primary: #171717;
+  --sidebar-primary-foreground: #fafafa;
+  --sidebar-accent: #eaeaea;
+  --sidebar-accent-foreground: #171717;
+  --sidebar-border: #e5e5e5;
+  --sidebar-ring: #a1a1a1;
 
   /* Elevation */
-  --elev-raised: 0 0 0 0.5px #0000001f, 0 1px 2px -1px #00000014, 0 2px 4px 0 #0000000a;
-  --elev-floating: 0 0 0 0.5px #0000001f, 0 4px 8px 0 #00000014, 0 8px 16px 0 #0000000a;
-  --elev-overlay: 0 0 0 0.5px #0000001f, 0 8px 16px 0 #00000014, 0 16px 32px 0 #0000000a;
-  --elev-input: 0 0 0 0.5px #00000024, 0 1px 1.5px 0 #0000001a;
-  --elev-btn: 0 0 0 0.5px #00000024, 0 1px 1.5px 0 #0000001a;
-  --elev-btn-contrast: inset 0 -1px 2px 0 #0000000f, inset 0 1px 2px 0 #ffffff24, 0 0 0 0.5px #3a3a3a, 0 1px 1.5px 0 #00000033;
+  --elev-raised: 0 0 0 1px #e5e5e5, 0 1px 2px 0 rgb(0 0 0 / 0.04);
+  --elev-floating: 0 0 0 1px rgb(0 0 0 / 0.07), 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 24px rgb(0 0 0 / 0.08);
+  --elev-overlay: 0 0 0 1px rgb(0 0 0 / 0.14), 0 20px 60px rgb(0 0 0 / 0.28), inset 0 1px 0 rgb(255 255 255 / 0.08);
+  --elev-input: 0 0 0 1px #e5e5e5, 0 1px 2px 0 rgb(0 0 0 / 0.05);
+  --elev-btn: 0 0 0 1px #e5e5e5, 0 1px 2px 0 rgb(0 0 0 / 0.05);
+  --elev-btn-contrast: 0 1px 2px 0 rgb(0 0 0 / 0.12);
   --elev-elements: 0 0.5px 0.5px 0 #00000066;
   --elev-switch-off: inset 0 0 0 0.5px #0000001a, inset 0 0.5px 0.5px 0 #00000014, inset 0 1px 1px 0 #00000014;
   --elev-switch-on: inset 0 0 0 0.5px #00000033, inset 0 1px 1px 0 #0000001a, inset 0 2px 2px 0 #0000001a;
@@ -262,73 +277,75 @@
 .dark {
   color-scheme: dark;
 
-  --deep: #080808;
-  --background: #161616;
-  --layer-1: #242424;
-  --layer-2: #2e2e2e;
-  --layer-3: #3a3a3a;
-  --layer-4: #5c5c5c;
-  --card: #161616;
-  --card-foreground: #fafafa;
-  --popover: #242424;
-  --popover-foreground: #fafafa;
-  --btn-neutral: #ffffff0f;
-  --contrast: #5c5c5c;
-  --contrast-fg: #ffffff;
-  --icon-button-contrast: #dbdbdb;
+  --deep: #1c1c1c;
+  --background: #141414;
+  --layer-1: #1f1f1f;
+  --layer-2: #262626;
+  --layer-3: #353535;
+  --layer-4: #404040;
+  --card: #171717;
+  --card-foreground: #f0f0f0;
+  --popover: #171717;
+  --popover-foreground: #f0f0f0;
+  --btn-neutral: #ffffff0d;
+  --contrast: #e5e5e5;
+  --contrast-fg: #171717;
+  --icon-button-contrast: #e5e5e5;
 
-  --foreground: #fafafa;
-  --muted-foreground: #aeaeae;
-  --faint: #808080;
+  --foreground: #f0f0f0;
+  --muted-foreground: #acacac;
+  --faint: #8a8a8a;
   --link: #a2bcff;
   --link-hover: #c3d4fd;
-  --icon: #dbdbdb;
-  --icon-muted: #808080;
+  --icon: #d4d4d4;
+  --icon-muted: #8a8a8a;
   --icon-faint: #5c5c5c;
 
   --primary: #3b5cf6;
   --primary-foreground: #ffffff;
-  --secondary: #2e2e2e;
-  --secondary-foreground: #fafafa;
-  --muted: #2e2e2e;
+  --secondary: #262626;
+  --secondary-foreground: #f0f0f0;
+  --muted: #262626;
 
-  --accent: #ffffff0f;
-  --accent-foreground: #fafafa;
-  --pressed: #ffffff1a;
+  --accent: #ffffff14;
+  --accent-foreground: #f0f0f0;
+  --pressed: #ffffff1f;
   --contrast-hover: #0000003d;
   --contrast-pressed: #00000066;
-  --scrim: #00000099;
+  --scrim: #000000a6;
 
-  --border: #ffffff1a;
-  --border-muted: #ffffff14;
-  --border-strong: #ffffff33;
-  --input: #ffffff29;
-  --ring: #a2bcff;
+  --border: rgb(255 255 255 / 0.07);
+  --border-muted: #ffffff12;
+  --menu-border: rgb(255 255 255 / 0.09);
+  --menu-separator: rgb(255 255 255 / 0.1);
+  --border-strong: #ffffff26;
+  --input: rgb(255 255 255 / 0.15);
+  --ring: #737373;
 
-  --destructive: #f17471;
+  --destructive: #ff6568;
   --destructive-bg: #461516;
-  --success: #6bd586;
+  --success: #4ade80;
   --success-bg: #14361d;
-  --warning: #f2cf76;
+  --warning: #facc15;
   --warning-bg: #4b4025;
   --info: #7698fd;
   --info-bg: #021945;
 
-  --sidebar: #080808;
-  --sidebar-foreground: #fafafa;
-  --sidebar-primary: #3b5cf6;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #ffffff0f;
-  --sidebar-accent-foreground: #fafafa;
-  --sidebar-border: #ffffff14;
-  --sidebar-ring: #a2bcff;
+  --sidebar: #1c1c1c;
+  --sidebar-foreground: #f0f0f0;
+  --sidebar-primary: #e5e5e5;
+  --sidebar-primary-foreground: #171717;
+  --sidebar-accent: #353535;
+  --sidebar-accent-foreground: #f0f0f0;
+  --sidebar-border: rgb(255 255 255 / 0.07);
+  --sidebar-ring: #737373;
 
-  --elev-raised: 0 -0.5px 0 0 #ffffff0f, 0 0 0 0.5px #ffffff29, 0 1px 2px 0 #0000004d, 0 2px 4px 0 #0000004d;
-  --elev-floating: 0 -0.5px 0 0 #ffffff0f, 0 0 0 0.5px #ffffff29, 0 4px 8px 0 #0000004d, 0 8px 16px 0 #0000004d;
-  --elev-overlay: 0 -0.5px 0 0 #ffffff0f, 0 0 0 0.5px #ffffff29, 0 8px 16px 0 #0000004d, 0 16px 32px 0 #0000004d;
-  --elev-input: 0 -0.5px 0 0 #ffffff0f, 0 0 0 0.5px #ffffff29, 0 1px 2px 0 #00000000;
-  --elev-btn: 0 -0.5px 0 0 #ffffff1a, 0 0 0 0.5px #ffffff33, 0 1px 2px 0 #00000066;
-  --elev-btn-contrast: 0 -0.5px 0 0 #ffffff4d, 0 0 0 0.5px #ffffff66, 0 1px 2px 0 #00000066;
+  --elev-raised: 0 0 0 1px rgb(255 255 255 / 0.07), 0 1px 2px 0 rgb(0 0 0 / 0.3);
+  --elev-floating: 0 0 0 1px rgb(255 255 255 / 0.09), 0 12px 32px rgb(0 0 0 / 0.45);
+  --elev-overlay: 0 0 0 1px rgb(255 255 255 / 0.14), 0 24px 72px rgb(0 0 0 / 0.55), inset 0 1px 0 rgb(255 255 255 / 0.06);
+  --elev-input: 0 0 0 1px rgb(255 255 255 / 0.15);
+  --elev-btn: 0 0 0 1px rgb(255 255 255 / 0.15), 0 1px 2px 0 rgb(0 0 0 / 0.4);
+  --elev-btn-contrast: 0 1px 2px 0 rgb(0 0 0 / 0.4);
   --elev-switch-off: inset 0 0 0 0.5px #ffffff29, inset 0 -0.5px 0 0 #ffffff1a;
   --elev-switch-on: inset 0 0 0 0.5px #ffffff29, inset 0 -0.5px 0 0 #ffffff1a;
 
@@ -366,8 +383,20 @@
   --hl-property: #ff9ae2;
 }
 
+/* Accent setting (Settings → Appearance): Orca's neutral primary by default, violet when "purple" is chosen. */
+:root[data-accent="purple"] {
+  --primary: #7c3aed;
+  --primary-foreground: #ffffff;
+  --sidebar-primary: #7c3aed;
+}
+:root.dark[data-accent="purple"] {
+  --primary: #a78bfa;
+  --primary-foreground: #1e1033;
+  --sidebar-primary: #a78bfa;
+}
+
 @layer base {
-  b, strong, th, h1, h2, h3, h4 { font-weight: 530; }
+  b, strong, th, h1, h2, h3, h4 { font-weight: 600; }
   * {
     @apply border-border outline-ring/50;
   }
@@ -375,9 +404,9 @@
   body {
     height: 100%;
     @apply bg-deep text-foreground font-sans antialiased;
-    /* opencode's <body>: 13px, weight 440 (html line-height 150%). Larger text sets its own size. */
+    /* 13px body at Orca's regular weight. Larger text sets its own size. */
     font-size: 13px;
-    font-weight: 440;
+    font-weight: 400;
     line-height: 150%;
     font-variant-numeric: tabular-nums;
     text-wrap-style: pretty;

@@ -47,7 +47,7 @@ interface Row {
 }
 
 /** Conversation fields kept in the meta column. */
-const META_KEYS = ["mode", "provider", "effort", "stats", "starred"] as const;
+const META_KEYS = ["mode", "provider", "effort", "stats", "starred", "fast", "agent", "context"] as const;
 
 function parseMeta(raw: string | null): Partial<Conversation> {
   if (!raw) return {};

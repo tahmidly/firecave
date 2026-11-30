@@ -321,7 +321,7 @@ export function RemoteSection() {
               <div className="text-[13px] leading-5 text-muted-foreground">Only these Google accounts can finish signing in.</div>
             </div>
             {info.allowedEmails.length > 0 && (
-              <ul className="flex flex-col rounded-[6px] bg-background shadow-[inset_0_0_0_0.5px_var(--border)]">
+              <ul className="flex flex-col rounded-xl border border-border-muted bg-background">
                 {info.allowedEmails.map((e) => {
                   const last = googleOn && info.allowedEmails.length === 1;
                   return (
@@ -503,8 +503,8 @@ function AccessCard({
       disabled={disabled}
       onClick={() => onSelect(id)}
       className={cn(
-        "flex items-start gap-3 rounded-[8px] bg-layer-1 p-4 text-left outline-none transition-[background-color,box-shadow] focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed",
-        selected ? "shadow-[inset_0_0_0_1.5px_var(--primary)]" : "shadow-[inset_0_0_0_0.5px_var(--border)] hover:bg-layer-2",
+        "flex items-start gap-3 rounded-xl border bg-layer-1 p-4 text-left outline-none transition-[background-color,box-shadow] focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed",
+        selected ? "border-foreground/40 bg-accent/50 ring-1 ring-foreground/20" : "border-border-muted hover:bg-accent/50",
         disabled && !selected && "opacity-50",
       )}
     >
@@ -526,7 +526,7 @@ function AccessCard({
 
 /** Cloudflare tunnel progress / address / error, shown under the cards in Internet mode. */
 function TunnelPanel({ tunnel, busy, onRetry }: { tunnel: TunnelStatus; busy: boolean; onRetry: () => void }) {
-  const shell = "rounded-[8px] bg-layer-1 px-5 py-4 shadow-[inset_0_0_0_0.5px_var(--border)]";
+  const shell = "rounded-xl border border-border-muted bg-layer-1 px-5 py-4";
 
   if (tunnel.state === "downloading") {
     const pct = Math.round((tunnel.progress ?? 0) * 100);
@@ -605,7 +605,7 @@ function Spinner() {
 
 function Warning({ access }: { access: RemoteAccess }) {
   return (
-    <div className="flex gap-2.5 rounded-[8px] bg-layer-1 px-5 py-4 text-[13px] leading-5 text-muted-foreground shadow-[inset_0_0_0_0.5px_var(--border)]">
+    <div className="flex gap-2.5 rounded-xl border border-border-muted bg-layer-1 px-5 py-4 text-[13px] leading-5 text-muted-foreground">
       <Icon name="warning" className="mt-0.5 shrink-0 text-warning" />
       <div className="space-y-1.5">
         {access === "internet" ? (

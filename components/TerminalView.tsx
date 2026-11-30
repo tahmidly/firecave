@@ -50,7 +50,25 @@ function folderName(cwd: string | null): string {
 }
 
 /** An interactive shell (desktop only) running in the session's project folder. */
-export function TerminalView({ cwd, mobile }: { cwd: string | null; mobile?: boolean }) {
+export function TerminalView({
+  cwd,
+  mobile,
+  agent,
+  agentName,
+  bare,
+  onExit,
+}: {
+  cwd: string | null;
+  mobile?: boolean;
+  /** Start this detected agent CLI (agentsStatus id) in the shell. */
+  agent?: string;
+  agentName?: string;
+  /** No header strip (the caller draws its own). */
+  bare?: boolean;
+  onExit?: (code: number | null) => void;
+}) {
+  const onExitRef = useRef(onExit);
+  onExitRef.current = onExit;
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const restartRef = useRef<(() => void) | null>(null);
@@ -89,7 +107,7 @@ export function TerminalView({ cwd, mobile }: { cwd: string | null; mobile?: boo
       creating = true;
       pending.clear();
       try {
-        const newId = await api.terminalCreate!({ cwd, cols: term.cols, rows: term.rows });
+        const newId = await api.terminalCreate!({ cwd, cols: term.cols, rows: term.rows, ...(agent ? { agent } : {}) });
         if (disposed) {
           void api.terminalKill?.(newId).catch(() => {});
           return;
@@ -155,6 +173,7 @@ export function TerminalView({ cwd, mobile }: { cwd: string | null; mobile?: boo
           id = null;
           term?.write(`\r\n\x1b[90m[process exited${m.code != null ? ` with code ${m.code}` : ""}]\x1b[0m\r\n`);
           setExited(true);
+          onExitRef.current?.(m.code);
         }),
       );
       const onData = term.onData((d) => {
@@ -203,7 +222,7 @@ export function TerminalView({ cwd, mobile }: { cwd: string | null; mobile?: boo
       term = null;
       termRef.current = null;
     };
-  }, [supported, cwd, mobile]);
+  }, [supported, cwd, mobile, agent]);
 
   if (supported === false) {
     return (
@@ -216,10 +235,11 @@ export function TerminalView({ cwd, mobile }: { cwd: string | null; mobile?: boo
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background text-[13px]">
+      {!bare && (
       <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border px-3">
         <Icon name="terminal" size={14} className="shrink-0 text-icon-muted" />
         <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-muted-foreground" title={cwd ?? "Home folder"}>
-          {folderName(cwd)}
+          {agentName ? `${agentName} · ${folderName(cwd)}` : folderName(cwd)}
         </span>
         {exited && <span className="shrink-0 text-[12px] text-muted-foreground">exited</span>}
         <IconButton size="normal" title="Restart terminal" aria-label="Restart terminal" onClick={() => restartRef.current?.()}>
@@ -237,6 +257,7 @@ export function TerminalView({ cwd, mobile }: { cwd: string | null; mobile?: boo
           <Icon name="trash" size={14} />
         </IconButton>
       </div>
+      )}
       <div className={cn("relative min-h-0 flex-1", mobile ? "px-1.5 pt-1.5" : "px-2 pt-2")}>
         <div ref={hostRef} className="size-full overflow-hidden" />
       </div>

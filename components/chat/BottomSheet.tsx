@@ -20,12 +20,12 @@ export function BottomSheet({
   return (
     <DialogPrimitive.Root open={open} onOpenChange={(o) => onOpenChange(o)}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Backdrop className="fixed inset-0 isolate z-50 bg-scrim duration-150 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0" />
-        <DialogPrimitive.Popup className="fixed inset-x-0 bottom-0 z-50 flex max-h-[85dvh] flex-col overflow-hidden rounded-t-2xl bg-popover text-popover-foreground shadow-overlay outline-none duration-200 data-open:animate-in data-open:slide-in-from-bottom data-closed:animate-out data-closed:slide-out-to-bottom">
+        <DialogPrimitive.Backdrop className="fixed inset-0 isolate z-50 bg-black/55 duration-150 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0" />
+        <DialogPrimitive.Popup className="fixed inset-x-0 bottom-0 z-50 flex max-h-[85dvh] flex-col overflow-hidden rounded-t-2xl border-t border-menu-border bg-popover text-popover-foreground shadow-[0_-12px_40px_rgba(0,0,0,0.18)] outline-none duration-200 data-open:animate-in data-open:slide-in-from-bottom data-closed:animate-out data-closed:slide-out-to-bottom">
           <div className="flex shrink-0 flex-col items-center px-4 pt-2">
             <span className="h-1 w-9 rounded-full bg-foreground/15" aria-hidden="true" />
             <div className="flex h-11 w-full items-center justify-between">
-              <DialogPrimitive.Title className="text-[15px] font-[530] text-foreground">{title}</DialogPrimitive.Title>
+              <DialogPrimitive.Title className="text-[15px] font-semibold text-foreground">{title}</DialogPrimitive.Title>
               <DialogPrimitive.Close
                 aria-label="Close"
                 className="-me-2 flex size-10 items-center justify-center rounded-full text-faint outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"

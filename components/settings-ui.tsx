@@ -180,7 +180,7 @@ export function Card({ title, action, children, variant, searchId }: { title?: s
 /** Small uppercase-free tag shown next to a row title (opencode's provider / extension tags). */
 export function Tag({ children, className }: { children: React.ReactNode; className?: string }) {
   return (
-    <span className={cn("inline-flex h-[18px] shrink-0 items-center rounded-[4px] bg-layer-2 px-1.5 text-[11px] font-normal leading-4 text-muted-foreground shadow-[inset_0_0_0_0.5px_var(--border)]", className)}>
+    <span className={cn("inline-flex h-5 shrink-0 items-center rounded-full border border-border px-2 text-[11px] font-medium leading-4 text-muted-foreground", className)}>
       {children}
     </span>
   );
@@ -189,7 +189,7 @@ export function Tag({ children, className }: { children: React.ReactNode; classN
 /** Segmented choice, opencode style (raised selected option on a sunken track). Scrolls sideways rather than overflow. */
 export function Segmented<T extends string>({ value, options, onChange, disabled }: { value: T; options: { id: T; label: string }[]; onChange: (v: T) => void; disabled?: boolean }) {
   return (
-    <div className="flex h-7 max-w-full items-center overflow-x-auto rounded-[6px] bg-layer-2 p-0.5 shadow-[inset_0_0_0_0.5px_var(--border)] [scrollbar-width:none] max-md:h-9 [&::-webkit-scrollbar]:hidden">
+    <div className="flex h-8 max-w-full items-center overflow-x-auto rounded-lg bg-muted p-[3px] [scrollbar-width:none] max-md:h-10 [&::-webkit-scrollbar]:hidden">
       {options.map((o) => (
         <button
           key={o.id}
@@ -197,8 +197,8 @@ export function Segmented<T extends string>({ value, options, onChange, disabled
           disabled={disabled}
           onClick={() => onChange(o.id)}
           className={cn(
-            "h-6 shrink-0 rounded-[4px] px-2.5 text-[13px] transition-colors disabled:opacity-50 max-md:h-8 max-md:px-3",
-            value === o.id ? "bg-background font-medium text-foreground shadow-btn" : "text-muted-foreground hover:text-foreground",
+            "h-full shrink-0 rounded-md border border-transparent px-2.5 text-[13px] font-medium transition-all disabled:opacity-50 max-md:px-3",
+            value === o.id ? "bg-background text-foreground shadow-sm dark:border-input dark:bg-input/30" : "text-foreground/60 hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground",
           )}
         >
           {o.label}
@@ -216,7 +216,7 @@ export function Field({ className, size, ...props }: Omit<React.InputHTMLAttribu
       {...props}
       className={cn(
         size === "form" ? "h-9 px-3 max-md:h-10" : "h-8 px-2.5 max-md:h-9",
-        "touch-input min-w-0 rounded-[6px] bg-background text-[13px] text-foreground shadow-btn outline-none transition-shadow placeholder:text-faint hover:bg-accent focus:bg-background focus:shadow-[0_0_0_1px_var(--ring)] read-only:hover:bg-background",
+        "touch-input min-w-0 rounded-md border border-input bg-transparent text-[13px] text-foreground shadow-xs outline-none transition-[color,box-shadow] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30",
         className,
       )}
     />
@@ -229,7 +229,7 @@ export function TextArea({ className, ...props }: React.TextareaHTMLAttributes<H
     <textarea
       {...props}
       className={cn(
-        "touch-input resize-none rounded-[6px] bg-background px-3 py-2 text-[13px] leading-5 text-foreground shadow-btn outline-none placeholder:text-faint focus:shadow-[0_0_0_1px_var(--ring)]",
+        "touch-input min-w-0 rounded-md border border-input bg-transparent text-[13px] text-foreground shadow-xs outline-none transition-[color,box-shadow] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30 resize-none px-3 py-2 leading-5",
         className,
       )}
     />
@@ -238,7 +238,7 @@ export function TextArea({ className, ...props }: React.TextareaHTMLAttributes<H
 
 type BtnVariant = "neutral" | "ghost" | "ghost-muted" | "outline" | "danger" | "ghost-danger" | "primary";
 
-/** opencode button-v2: 28px (normal) or 24px (small), 13px text, neutral / ghost / outline / danger / contrast. */
+/** Orca's button: 32px (normal) or 28px (small), 8px radius; neutral/outline are bordered, primary is solid, danger is red. */
 export function Btn({
   className,
   variant = "neutral",
@@ -250,16 +250,16 @@ export function Btn({
       type="button"
       {...props}
       className={cn(
-        "inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap text-[13px] font-medium leading-5 outline-none transition-[background-color,color,filter] focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40",
-        size === "normal" ? "h-7 rounded-[6px] px-2.5 max-md:h-9 max-md:px-3" : "h-6 rounded-[4px] px-2 max-md:h-8 max-md:px-2.5",
+        "inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-transparent text-[13px] font-medium leading-5 outline-none transition-[background-color,border-color,color,opacity] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50",
+        size === "normal" ? "h-8 px-3 max-md:h-9" : "h-7 px-2.5 text-[12px] max-md:h-8",
         HIT,
-        variant === "neutral" && "bg-btn-neutral text-foreground shadow-btn hover:bg-accent",
-        variant === "danger" && "bg-btn-neutral text-destructive shadow-btn hover:bg-accent",
-        variant === "outline" && "text-foreground shadow-[inset_0_0_0_1px_var(--border)] hover:bg-accent",
-        variant === "ghost" && "text-foreground hover:bg-accent",
-        variant === "ghost-muted" && "font-normal text-muted-foreground hover:bg-accent hover:text-foreground",
-        variant === "ghost-danger" && "text-destructive hover:bg-accent",
-        variant === "primary" && "bg-contrast text-contrast-foreground shadow-btn-contrast hover:brightness-110",
+        variant === "neutral" && `text-foreground border border-border bg-background shadow-xs hover:border-muted-foreground/35 hover:bg-accent dark:border-input dark:bg-input/30 dark:hover:bg-input/50`,
+        variant === "danger" && "bg-destructive text-white hover:bg-destructive/90 dark:bg-destructive/60",
+        variant === "outline" && `text-foreground border border-border bg-background shadow-xs hover:border-muted-foreground/35 hover:bg-accent dark:border-input dark:bg-input/30 dark:hover:bg-input/50`,
+        variant === "ghost" && "text-foreground hover:bg-accent dark:hover:bg-accent/50",
+        variant === "ghost-muted" && "text-muted-foreground hover:bg-accent hover:text-foreground dark:hover:bg-accent/50",
+        variant === "ghost-danger" && "text-muted-foreground hover:bg-accent hover:text-destructive dark:hover:bg-accent/50",
+        variant === "primary" && "bg-primary text-primary-foreground hover:bg-primary/90",
         className,
       )}
     />
@@ -275,7 +275,7 @@ export function IconBtn({ className, label, ...props }: React.ButtonHTMLAttribut
       title={label}
       {...props}
       className={cn(
-        "flex size-7 shrink-0 items-center justify-center rounded-[6px] text-faint outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40",
+        "flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50",
         "max-md:size-9",
         className,
       )}
@@ -357,8 +357,8 @@ export function Select({
   const [sheet, setSheet] = useState(false);
   const current = options.find((o) => o.id === value) ?? options[0];
   const trigger = cn(
-    "group/sel flex max-w-full min-w-0 items-center gap-2 rounded-[6px] bg-background text-left text-[13px] text-foreground shadow-btn outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 data-[popup-open]:bg-accent",
-    size === "form" ? "h-9 w-full pl-3 pr-2.5" : "h-7 pl-2 pr-1.5",
+    "group/sel flex max-w-full min-w-0 items-center gap-2 rounded-md border border-input bg-transparent text-left text-[13px] text-foreground shadow-xs outline-none transition-[color,box-shadow,background-color] hover:bg-accent/60 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50 data-[popup-open]:bg-accent dark:bg-input/30 dark:hover:bg-input/50",
+    size === "form" ? "h-9 w-full pl-3 pr-2.5" : "h-8 pl-3 pr-2",
     className,
   );
   const inner = (
@@ -396,7 +396,7 @@ export function Select({
       <MenuSurface className={size === "form" ? "w-(--anchor-width)" : undefined} align={size === "form" ? "start" : undefined}>
         <DropdownMenuRadioGroup value={value} onValueChange={(v) => onChange(String(v))}>
           {options.map((o) => (
-            <DropdownMenuRadioItem key={o.id} value={o.id} className={cn("rounded-[4px] py-0 pr-8 text-[13px] focus:bg-accent", size === "form" ? "h-8 gap-2 pl-2.5" : "h-7 pl-3")}>
+            <DropdownMenuRadioItem key={o.id} value={o.id} className={cn("text-[13px]", size === "form" && "gap-2")}>
               {o.icon}
               {o.label}
             </DropdownMenuRadioItem>
@@ -407,10 +407,10 @@ export function Select({
   );
 }
 
-/** Floating menu surface shared by selects (layer-1, 6px radius, floating shadow). */
+/** Floating menu surface shared by selects: the dropdown's Orca menu panel. */
 export function MenuSurface({ children, className, align = "end" }: { children: React.ReactNode; className?: string; align?: "start" | "end" }) {
   return (
-    <DropdownMenuContent align={align} sideOffset={6} className={cn("w-auto min-w-40 rounded-[6px] bg-layer-1 p-0.5 shadow-floating ring-0", className)}>
+    <DropdownMenuContent align={align} sideOffset={6} className={cn("min-w-40", className)}>
       {children}
     </DropdownMenuContent>
   );

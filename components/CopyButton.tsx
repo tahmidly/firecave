@@ -1,11 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { Icon } from "@/components/Icon";
+import { Check, Copy } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
-/** opencode-style ghost icon button that copies text and briefly shows a check. */
+/** Orca's chat copy button: a 24px ghost square in the faint chat colour that briefly shows a check. */
 export function CopyButton({ text, label, className }: { text: string; label?: string; className?: string }) {
   const [done, setDone] = useState(false);
 
@@ -36,7 +36,7 @@ export function CopyButton({ text, label, className }: { text: string; label?: s
       type="button"
       aria-label={done ? "Copied" : "Copy"}
       className={cn(
-        "inline-flex h-6 min-w-6 items-center justify-center gap-1 rounded-[6px] px-1 text-[12px] text-faint outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+        "inline-flex h-6 min-w-6 items-center justify-center gap-1 rounded-md px-1 text-[12px] text-[var(--chat-foreground-faint,var(--faint))] outline-none transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring",
         // Touch: a finger-sized target (the visible glyph stays the same).
         "pointer-coarse:h-9 pointer-coarse:min-w-9 pointer-coarse:active:bg-accent",
         className,
@@ -48,7 +48,7 @@ export function CopyButton({ text, label, className }: { text: string; label?: s
   return (
     <Tooltip>
       <TooltipTrigger render={button}>
-        <Icon name={done ? "check" : "copy"} size={14} className={done ? "text-success" : undefined} />
+        {done ? <Check className="size-3.5 text-success" /> : <Copy className="size-3.5" />}
         {label && <span>{done ? "Copied" : label}</span>}
       </TooltipTrigger>
       <TooltipContent>{done ? "Copied" : "Copy"}</TooltipContent>

@@ -4,7 +4,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Markdown } from "@/components/Markdown";
 import type { ToolCall } from "@/shared/types";
 import { CopyButton } from "@/components/CopyButton";
-import { Icon, type IconName } from "@/components/Icon";
+import { Icon } from "@/components/Icon";
+import { Bot, Brain, ChevronRight, CircleHelp, Eye, Folder, Globe, ListChecks, Pencil, Plug, Search, SquareTerminal, Wrench, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Spinner } from "./Spinner";
 import "./chat.css";
@@ -29,41 +30,40 @@ export function ruleFor(t: ToolCall): string | null {
   return null;
 }
 
-/** opencode-style title and icon for each tool. */
-function meta(name: string): { title: string; icon: IconName } {
+/** Orca's tool sentence: a verb (past tense when done, present while running) and a category glyph. */
+function meta(name: string, running = false): { title: string; icon: LucideIcon } {
+  const v = (done: string, now: string) => (running ? now : done);
   switch (name) {
     case "Read":
-      return { title: "Read", icon: "glasses" };
+      return { title: v("Read", "Reading"), icon: Eye };
     case "Glob":
-      return { title: "Glob", icon: "magnifying-glass-menu" };
     case "Grep":
-      return { title: "Grep", icon: "magnifying-glass-menu" };
+      return { title: v("Searched", "Searching"), icon: Search };
     case "LS":
-      return { title: "List", icon: "bullet-list" };
+      return { title: v("Listed", "Listing"), icon: Folder };
     case "Bash":
     case "PowerShell":
-      return { title: "Shell", icon: "terminal" };
+      return { title: v("Ran", "Running"), icon: SquareTerminal };
     case "Edit":
     case "MultiEdit":
-      return { title: "Edit", icon: "code-lines" };
-    case "Write":
-      return { title: "Write", icon: "code-lines" };
     case "NotebookEdit":
-      return { title: "Notebook", icon: "code-lines" };
+      return { title: v("Edited", "Editing"), icon: Pencil };
+    case "Write":
+      return { title: v("Wrote", "Writing"), icon: Pencil };
     case "Task":
     case "Agent":
-      return { title: "Agent", icon: "task" };
+      return { title: "Agent", icon: Bot };
     case "TodoWrite":
-      return { title: "To-dos", icon: "checklist" };
+      return { title: v("Updated plan", "Planning"), icon: ListChecks };
     case "WebFetch":
-      return { title: "Webfetch", icon: "globe" };
+      return { title: v("Fetched", "Fetching"), icon: Globe };
     case "WebSearch":
-      return { title: "Web Search", icon: "globe" };
+      return { title: v("Searched the web", "Searching the web"), icon: Globe };
     case "Skill":
-      return { title: "Skill", icon: "post-skill" };
+      return { title: v("Used skill", "Using skill"), icon: Brain };
     default:
-      if (name.startsWith("mcp__")) return { title: name.split("__").slice(1).join(" · "), icon: "mcp" };
-      return { title: name, icon: "code" };
+      if (name.startsWith("mcp__")) return { title: name.split("__").slice(1).join(" · "), icon: Plug };
+      return { title: name, icon: Wrench };
   }
 }
 
@@ -105,7 +105,7 @@ function DiffChanges({ t }: { t: ToolCall }) {
   const add = lines(e.added).length;
   const del = lines(e.removed).length;
   return (
-    <span className="flex shrink-0 items-center gap-1 font-mono text-[12px] tabular-nums">
+    <span className="flex shrink-0 items-center gap-1 font-mono text-[11px] tabular-nums">
       {add > 0 && <span className="text-success">+{add}</span>}
       {del > 0 && <span className="text-destructive">-{del}</span>}
     </span>
@@ -116,21 +116,21 @@ function DiffChanges({ t }: { t: ToolCall }) {
 function Diff({ t }: { t: ToolCall }) {
   const e = edits(t);
   if (!e) return null;
-  const row = "grid grid-cols-[20px_minmax(0,1fr)] whitespace-pre-wrap break-all pr-3 max-md:whitespace-pre max-md:break-normal";
+  const row = "grid grid-cols-[14px_minmax(0,1fr)] whitespace-pre-wrap break-all px-2 max-md:whitespace-pre max-md:break-normal";
   return (
     <Panel>
-      <pre className="max-h-72 overflow-auto py-1 font-mono text-[12px] leading-5 max-md:overscroll-x-contain">
+      <pre className="max-h-72 overflow-auto py-1 font-mono text-[12px] leading-relaxed max-md:overscroll-x-contain">
         {/* Phones: rows keep their lines and the whole diff scrolls sideways, backgrounds spanning the widest line. */}
         <div className="max-md:w-max max-md:min-w-full">
           {lines(e.removed).map((l, i) => (
             <div key={"d" + i} className={row} style={{ background: "var(--diff-del-bg)", color: "var(--diff-del-fg)" }}>
-              <span className="select-none text-center opacity-70">-</span>
+              <span className="select-none opacity-70">-</span>
               <span>{l || " "}</span>
             </div>
           ))}
           {lines(e.added).map((l, i) => (
             <div key={"a" + i} className={row} style={{ background: "var(--diff-add-bg)", color: "var(--diff-add-fg)" }}>
-              <span className="select-none text-center opacity-70">+</span>
+              <span className="select-none opacity-70">+</span>
               <span>{l || " "}</span>
             </div>
           ))}
@@ -140,23 +140,27 @@ function Diff({ t }: { t: ToolCall }) {
   );
 }
 
-/** The bordered output card opencode uses for shell and tool output. */
+/** Orca's tool output panel: a rounded-lg box on the code surface with a hairline border. */
 function Panel({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn("oc-reveal-host relative w-full overflow-hidden rounded-[6px] border-[0.5px] border-border", className)}>{children}</div>;
+  return (
+    <div className={cn("oc-reveal-host relative w-full overflow-hidden rounded-lg border border-[var(--chat-code-border)] bg-[var(--chat-code-surface)] text-[var(--chat-foreground)]", className)}>
+      {children}
+    </div>
+  );
 }
 
 // Desktop wraps long lines; phones keep them and scroll sideways inside the panel.
 const pre =
-  "max-h-60 overflow-auto whitespace-pre-wrap break-words p-3 font-mono text-[12px] leading-5 [overflow-wrap:anywhere] max-md:whitespace-pre max-md:[overflow-wrap:normal] max-md:overscroll-x-contain";
+  "max-h-64 overflow-auto whitespace-pre-wrap break-words p-2.5 font-mono text-[12px] leading-[1.6] [overflow-wrap:anywhere] [scrollbar-width:thin] max-md:whitespace-pre max-md:[overflow-wrap:normal] max-md:overscroll-x-contain";
 
 /** Shell call: the command on the base surface, its output below on the inset layer. */
 function ShellOutput({ t }: { t: ToolCall }) {
   const cmd = String(parse(t).command ?? "");
   return (
-    <Panel className="bg-background">
+    <Panel>
       <div className="relative">
-        <pre className={cn(pre, "text-foreground")}>
-          <span className="select-none text-faint">$ </span>
+        <pre className={cn(pre, "text-[var(--chat-foreground-strong)]")}>
+          <span className="select-none text-[var(--chat-foreground-faint)]">$ </span>
           {cmd}
         </pre>
         <div className="oc-reveal absolute right-1 top-1">
@@ -164,8 +168,8 @@ function ShellOutput({ t }: { t: ToolCall }) {
         </div>
       </div>
       {t.result !== undefined && (
-        <div className="relative border-t-[0.5px] border-border bg-layer-1">
-          <pre className={cn(pre, t.isError ? "text-destructive" : "text-muted-foreground")}>{t.result || "(no output)"}</pre>
+        <div className="relative border-t border-[var(--chat-code-border)]">
+          <pre className={cn(pre, t.isError ? "text-destructive" : "text-[var(--chat-foreground)]")}>{t.result || "(no output)"}</pre>
           {t.result && (
             <div className="oc-reveal absolute right-1 top-1">
               <CopyButton text={t.result} />
@@ -208,13 +212,13 @@ function Todos({ t }: { t: ToolCall }) {
 function Args({ t }: { t: ToolCall }) {
   const inp = parse(t);
   const entries = Object.entries(inp);
-  if (!entries.length) return <pre className={cn(pre, "text-muted-foreground")}>{t.input}</pre>;
+  if (!entries.length) return <pre className={cn(pre, "text-[var(--chat-foreground)]")}>{t.input}</pre>;
   return (
-    <pre className={cn(pre, "text-muted-foreground")}>
+    <pre className={cn(pre, "text-[var(--chat-foreground)]")}>
       {entries.map(([k, v]) => (
         <div key={k}>
-          <span className="text-faint">{k}: </span>
-          <span className="text-foreground">{typeof v === "string" ? v : JSON.stringify(v, null, 2)}</span>
+          <span className="text-[var(--chat-foreground-faint)]">{k}: </span>
+          <span className="text-[var(--chat-foreground-strong)]">{typeof v === "string" ? v : JSON.stringify(v, null, 2)}</span>
         </div>
       ))}
     </pre>
@@ -243,7 +247,7 @@ export function AgentDetails({ t }: { t: ToolCall }) {
       {typeof inp.prompt === "string" && inp.prompt && (
         <div className="flex flex-col gap-1">
           <span className="text-[12px] font-[530] text-faint">Task</span>
-          <div className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-[6px] bg-layer-1 px-3 py-2 text-[13px] leading-5 text-muted-foreground">{inp.prompt}</div>
+          <div className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-lg border border-[var(--chat-code-border)] bg-[var(--chat-code-surface)] px-3 py-2 text-[13px] leading-relaxed text-[var(--chat-foreground)]">{inp.prompt}</div>
         </div>
       )}
       {steps.length > 0 && (
@@ -251,7 +255,7 @@ export function AgentDetails({ t }: { t: ToolCall }) {
           <span className="text-[12px] font-[530] text-faint">
             {steps.length} step{steps.length === 1 ? "" : "s"}
           </span>
-          <div className="flex flex-col border-l border-border-muted pl-2">
+          <div className="flex flex-col border-l border-[var(--chat-code-border)] pl-2.5">
             {steps.map((s) => (
               <ToolCard key={s.id} tool={s} running={t.result === undefined} canAct={false} onAllow={() => {}} onReject={() => {}} />
             ))}
@@ -283,11 +287,11 @@ function Details({ t }: { t: ToolCall }) {
   return (
     <div className="flex flex-col gap-2">
       {diff ?? (
-        <Panel className="bg-background">
+        <Panel>
           <Args t={t} />
           {t.result !== undefined && (
-            <div className="relative border-t-[0.5px] border-border bg-layer-1">
-              <pre className={cn(pre, t.isError ? "text-destructive" : "text-muted-foreground")}>{t.result || "(empty)"}</pre>
+            <div className="relative border-t border-[var(--chat-code-border)]">
+              <pre className={cn(pre, t.isError ? "text-destructive" : "text-[var(--chat-foreground)]")}>{t.result || "(empty)"}</pre>
               {t.result && (
                 <div className="oc-reveal absolute right-1 top-1">
                   <CopyButton text={t.result} />
@@ -298,17 +302,17 @@ function Details({ t }: { t: ToolCall }) {
         </Panel>
       )}
       {diff && t.isError && t.result && (
-        <div className="rounded-[6px] border-[0.5px] border-destructive/30 bg-destructive/5 px-3 py-2 font-mono text-[12px] leading-5 text-destructive max-md:[overflow-wrap:anywhere]">{t.result}</div>
+        <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-2.5 font-mono text-[12px] leading-[1.6] text-destructive max-md:[overflow-wrap:anywhere]">{t.result}</div>
       )}
     </div>
   );
 }
 
-/** The collapsible trigger row shared by single tools and context groups. */
+/** Orca's tool line: glyph, verb, target and trailing metadata, with a chevron that turns when open. */
 function Trigger({
   open,
   onToggle,
-  icon,
+  icon: Glyph,
   busy,
   error,
   title,
@@ -316,7 +320,7 @@ function Trigger({
 }: {
   open: boolean;
   onToggle: () => void;
-  icon: IconName;
+  icon: LucideIcon;
   busy: boolean;
   error?: boolean;
   title: string;
@@ -327,15 +331,26 @@ function Trigger({
       type="button"
       aria-expanded={open}
       onClick={onToggle}
-      className="oc-tool-trigger flex h-7 max-w-full cursor-default items-center gap-2 rounded-[4px] text-left text-[13px] leading-5 tracking-[-0.04px] outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:-mx-1 max-md:h-11 max-md:w-[calc(100%+8px)] max-md:max-w-none max-md:rounded-[8px] max-md:px-1 max-md:text-[14px]"
+      className="oc-tool-trigger group/tool-line flex min-h-6.5 w-full min-w-0 cursor-pointer items-center gap-2 rounded-md text-left text-[14px] leading-5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring max-md:-mx-1 max-md:min-h-11 max-md:w-[calc(100%+8px)] max-md:px-1 max-md:text-[15px]"
     >
       <span className="flex size-4 shrink-0 items-center justify-center">
-        {busy ? <Spinner className="text-faint" /> : <Icon name={icon} className={error ? "text-destructive" : "text-faint"} />}
+        {busy ? (
+          <Spinner className="text-[var(--chat-foreground-faint)]" />
+        ) : (
+          <Glyph aria-hidden className={cn("size-3.5", error ? "text-destructive/70" : "text-[var(--chat-foreground-faint)]")} />
+        )}
       </span>
-      <span className={cn("shrink-0 font-[530] text-foreground", busy && "oc-shimmer")}>{title}</span>
+      <span
+        className={cn(
+          "shrink-0 text-[var(--chat-foreground-faint)] transition-colors group-hover/tool-line:text-[var(--chat-foreground)]",
+          busy && "oc-shimmer",
+        )}
+      >
+        {title}
+      </span>
       {children}
-      <span className="oc-tool-arrow -ml-1 flex size-4 shrink-0 items-center justify-center text-faint">
-        <Icon name="chevron-down" size={14} />
+      <span className="oc-tool-arrow ml-auto flex shrink-0 items-center pl-2 text-[var(--chat-foreground-faint)]">
+        <ChevronRight className="size-3.5" />
       </span>
     </button>
   );
@@ -362,75 +377,70 @@ export function ToolCard({ tool: t, running, canAct, onAllow, onReject }: Props)
     window.addEventListener("firecave:focus-tool", onFocus);
     return () => window.removeEventListener("firecave:focus-tool", onFocus);
   }, [t.id]);
-  const { title, icon } = meta(t.name);
   const pending = t.denied?.state === "pending";
   const inFlight = running && t.result === undefined && !t.denied;
+  const { title, icon } = meta(t.name, inFlight);
   const rule = t.denied?.overridable !== false ? ruleFor(t) : null;
   const sub = subtitle(t);
 
   return (
     <div ref={root} data-tool-id={t.id} className="flex w-full min-w-0 scroll-mt-4 flex-col">
       <Trigger open={open} onToggle={() => setOpen((o) => !o)} icon={icon} busy={inFlight} error={t.isError && !pending} title={title}>
-        {sub && <span className="min-w-0 truncate text-muted-foreground">{sub}</span>}
+        {sub && (
+          <span className="min-w-0 truncate text-[var(--chat-foreground)] transition-colors group-hover/tool-line:text-[var(--chat-foreground-strong)]" title={sub}>
+            {sub}
+          </span>
+        )}
         <DiffChanges t={t} />
-        {pending && <Icon name="warning" size={14} className="shrink-0 text-warning" />}
+        {pending && <CircleHelp aria-label="Needs approval" className="size-3.5 shrink-0 text-warning" />}
       </Trigger>
 
       {open && (
-        <div className="min-w-0 pb-2 pl-3 pt-1 max-md:pl-0">
+        <div className="ml-6 min-w-0 space-y-1.5 py-1 max-md:ml-0">
           <Details t={t} />
         </div>
       )}
 
       {pending && <PermissionDock t={t} rule={rule} canAct={canAct} onAllow={onAllow} onReject={onReject} />}
       {t.denied?.state === "allowed" && <div className="pl-6 text-[12px] leading-5 text-success">Approved</div>}
-      {t.denied?.state === "rejected" && <div className="pl-6 text-[12px] leading-5 text-faint">Denied</div>}
+      {t.denied?.state === "rejected" && <div className="pl-6 text-[12px] leading-5 text-[var(--chat-foreground-faint)]">Denied</div>}
     </div>
   );
 }
 
-/** opencode's permission dock: a raised card with the request, what it will run, and Deny / Allow once. */
+/** Orca's approval card: a bordered card with the request, what it will run, and Deny / Allow once in its footer. */
 function PermissionDock({ t, rule, canAct, onAllow, onReject }: { t: ToolCall; rule: string | null; canAct: boolean; onAllow: (t: ToolCall) => void; onReject: (t: ToolCall) => void }) {
   const inp = parse(t);
   const action = String(inp.command ?? inp.file_path ?? inp.notebook_path ?? inp.url ?? inp.pattern ?? "");
+  const { title, icon: Glyph } = meta(t.name);
   return (
-    <div className="my-2 flex flex-col overflow-clip rounded-xl bg-background shadow-raised dark:bg-layer-1">
-      <div className="flex flex-col gap-4 px-3 pt-3">
-        <div className="grid grid-cols-[20px_1fr] items-center gap-x-2">
-          <span className="flex items-center justify-center text-warning">
-            <Icon name="warning" />
-          </span>
-          <div className="text-[13px] font-[530] leading-5">Permission required</div>
-        </div>
-        <div className="flex flex-col gap-1">
-          <div className="grid grid-cols-[20px_1fr] items-start gap-x-2">
-            <span aria-hidden="true" />
-            <div className="text-[13px] leading-5 text-muted-foreground">
-              {meta(t.name).title}
-              {t.denied?.reason ? ` · ${t.denied.reason}` : ""}
-            </div>
+    <div className="my-2 w-full min-w-0 overflow-hidden rounded-xl border border-border bg-[var(--chat-user-surface)] text-[14px] text-card-foreground shadow-xs">
+      <div className="flex gap-3 p-3">
+        <CircleHelp aria-hidden className="mt-0.5 size-4 shrink-0 text-warning" />
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <div className="flex flex-wrap items-baseline gap-x-2 text-[12px] text-muted-foreground">
+            <span className="flex items-center gap-1">
+              <Glyph aria-hidden className="size-3" />
+              {title}
+            </span>
+            {t.denied?.reason && <span className="min-w-0 [overflow-wrap:anywhere]">{t.denied.reason}</span>}
           </div>
+          <div className="font-semibold text-foreground">Permission required</div>
           {action && (
-            <div className="grid grid-cols-[20px_1fr] items-start gap-x-2">
-              <span aria-hidden="true" />
-              <code className="mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap break-all font-mono text-[13px] leading-5 tracking-[-0.04px] text-foreground">{action}</code>
-            </div>
+            <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap break-all rounded-lg border border-[var(--chat-code-border)] bg-[var(--chat-code-surface)] p-2.5 font-mono text-[12px] leading-[1.6] text-[var(--chat-foreground-strong)]">
+              {action}
+            </pre>
           )}
-          {rule && (
-            <div className="grid grid-cols-[20px_1fr] items-start gap-x-2">
-              <span aria-hidden="true" />
-              <code className="mt-2 break-all font-mono text-[12px] leading-5 text-faint">{rule}</code>
-            </div>
-          )}
+          {rule && <code className="break-all font-mono text-[11px] leading-4 text-[var(--chat-foreground-faint)]">Allow rule: {rule}</code>}
         </div>
       </div>
-      <div className="flex items-center justify-end gap-2 p-2 max-md:flex-col max-md:items-stretch max-md:p-3 max-md:pt-4">
+      <div className="flex items-center justify-end gap-2 border-t border-border px-3 py-2 max-md:flex-col max-md:items-stretch max-md:p-3">
         {rule ? (
           <>
             <button
               type="button"
               onClick={() => onReject(t)}
-              className="h-8 rounded-[6px] px-3 text-[13px] font-[530] max-md:h-11 max-md:w-full max-md:rounded-[8px] max-md:bg-accent max-md:text-[15px] text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex h-8 items-center justify-center rounded-md px-3 text-[13px] font-medium text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:h-11 max-md:w-full max-md:bg-accent max-md:text-[15px]"
             >
               Deny
             </button>
@@ -438,13 +448,13 @@ function PermissionDock({ t, rule, canAct, onAllow, onReject }: { t: ToolCall; r
               type="button"
               disabled={!canAct}
               onClick={() => onAllow(t)}
-              className="btn-submit h-8 rounded-[6px] px-3 text-[13px] font-[530] max-md:h-11 max-md:w-full max-md:rounded-[8px] max-md:text-[15px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex h-8 items-center justify-center rounded-md bg-primary px-3 text-[13px] font-medium text-primary-foreground outline-none transition-colors hover:bg-primary/90 focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 max-md:h-11 max-md:w-full max-md:text-[15px]"
             >
               Allow once
             </button>
           </>
         ) : (
-          <span className="px-2 py-1.5 text-[12px] text-faint">Blocked by a safety check — run it yourself</span>
+          <span className="py-1 text-[12px] text-[var(--chat-foreground-faint)]">Blocked by a safety check. Run it yourself if you trust it.</span>
         )}
       </div>
     </div>
@@ -470,11 +480,11 @@ export function ContextGroup({ tools, running, canAct, onAllow, onReject }: { to
 
   return (
     <div className="flex w-full min-w-0 flex-col">
-      <Trigger open={open} onToggle={() => setOpen((o) => !o)} icon="magnifying-glass-menu" busy={busy} title={busy ? "Exploring" : "Explored"}>
-        <span className="min-w-0 truncate text-muted-foreground">{parts.join(", ")}</span>
+      <Trigger open={open} onToggle={() => setOpen((o) => !o)} icon={Search} busy={busy} title={busy ? "Exploring" : "Explored"}>
+        <span className="min-w-0 truncate text-[var(--chat-foreground)]">{parts.join(", ")}</span>
       </Trigger>
       {open && (
-        <div className="flex min-w-0 flex-col pl-3 max-md:pl-2">
+        <div className="ml-6 flex min-w-0 flex-col max-md:ml-2">
           {tools.map((t) => (
             <ToolCard key={t.id} tool={t} running={running} canAct={canAct} onAllow={onAllow} onReject={onReject} />
           ))}

@@ -1,0 +1,7 @@
+Geist (Geist-Variable.woff2)
+Copyright (c) 2023 Vercel, in collaboration with basement.studio
+https://github.com/vercel/geist-font
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+The full license text is available at https://openfontlicense.org/open-font-license-official-text/
+The font file is redistributed unmodified, as bundled by Orca (https://github.com/stablyai/orca, MIT).

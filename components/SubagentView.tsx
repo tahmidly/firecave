@@ -37,12 +37,12 @@ export function SubagentView({ parent, tool, running, onBack }: { parent: Conver
         <span className="shrink-0 text-faint" aria-hidden>
           /
         </span>
-        <span className="flex min-w-0 items-center gap-2 px-1 font-[530] text-foreground">
+        <span className="flex min-w-0 items-center gap-2 px-1 font-medium text-foreground">
           <Icon name="task" size={14} className="shrink-0 text-icon-muted" />
           <span className="truncate">{title}</span>
         </span>
         <span className="ml-auto flex shrink-0 items-center gap-2 text-[12px] text-muted-foreground">
-          {kind && kind !== "general-purpose" && <span className="rounded-[4px] bg-layer-2 px-1.5 py-0.5">{kind}</span>}
+          {kind && kind !== "general-purpose" && <span className="rounded-md border border-border px-1.5 py-0.5 font-mono text-[11px]">{kind}</span>}
           {state === "running" ? (
             <>
               <span className="oc-activity" /> Working

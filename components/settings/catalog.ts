@@ -22,6 +22,7 @@ export interface SettingsNavItem {
 export const NAV: { items: SettingsNavItem[] }[] = [
   {
     items: [
+      { id: "providers", label: "Agents", icon: "providers" },
       { id: "account", label: "Account", icon: "cloud-upload" },
       { id: "preferences", label: "Preferences", icon: "sliders" },
       { id: "appearance", label: "Appearance", icon: "appearance" },
@@ -31,7 +32,6 @@ export const NAV: { items: SettingsNavItem[] }[] = [
   },
   {
     items: [
-      { id: "providers", label: "Agents", icon: "providers" },
       { id: "extensions", label: "Extensions", icon: "extensions" },
       { id: "servers", label: "Server", icon: "server" },
       { id: "pairing", label: "Pairing", icon: "monitor" },
@@ -83,6 +83,9 @@ export const SEARCH_ENTRIES: SearchEntry[] = [
   { id: "shortcut-send", page: "shortcuts", title: "Send message", keywords: "enter keybind" },
   { id: "shortcut-changes", page: "shortcuts", title: "Open changes panel", keywords: "keybind review diff" },
   { id: "shortcut-files", page: "shortcuts", title: "Open files panel", keywords: "keybind" },
+  { id: "default-agent", page: "providers", title: "Default agent", keywords: "agent claude codex gemini opencode cursor default new session" },
+  { id: "agent-surface", page: "providers", title: "Default surface", keywords: "chat terminal tui view" },
+  { id: "run-setup", page: "providers", title: "Run setup again", keywords: "onboarding intro welcome first run" },
   { id: "cli-providers", page: "providers", title: "Installed agents", keywords: "agents claude gemini copilot rovo codex cli command-line providers detected model menu" },
   { id: "agents-recommended", page: "providers", title: "Recommended agents", keywords: "codex pi install agent cli" },
   { id: "agents-not-installed", page: "providers", title: "Not installed agents", keywords: "install agent cli amp cursor opencode qwen goose kimi kiro aider crush cline droid" },

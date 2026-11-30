@@ -342,7 +342,7 @@ const ALL_DEFS: Def[] = [
 ];
 
 /** Services offered for now. The other definitions are kept for later. */
-const SHOWN = new Set(["github", "gitlab", "jira"]);
+const SHOWN = new Set(["github", "gitlab", "jira", "linear"]);
 const CATALOG = ALL_DEFS.filter((d) => SHOWN.has(d.id));
 
 const BY_ID = new Map(CATALOG.map((d) => [d.id, d]));
@@ -486,6 +486,17 @@ export function setIntegrationEnabled(id: unknown, enabled: unknown): Integratio
   state[id] = { ...state[id], enabled: enabled === true };
   writeState(state);
   return listIntegrations();
+}
+
+/**
+ * Main process only: the stored fields (non-secret values + decrypted secrets) of a connected integration, or null.
+ * Used by the task-tracker reader (electron/trackers.ts). Never send the result to a window.
+ */
+export function integrationCredentials(id: string): Record<string, string> | null {
+  if (!BY_ID.has(id)) return null;
+  const st = readState()[id];
+  if (!st || !getSettings()[secretKey(id)]) return null;
+  return fullValues(id, st);
 }
 
 /**

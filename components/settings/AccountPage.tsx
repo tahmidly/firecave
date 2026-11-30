@@ -95,7 +95,7 @@ export function AccountPage() {
 
 function ErrorBanner({ message }: { message: string }) {
   return (
-    <div role="alert" className="flex gap-2 rounded-[8px] bg-layer-1 px-4 py-3 text-[13px] leading-5 text-destructive shadow-[inset_0_0_0_0.5px_var(--border)]">
+    <div role="alert" className="flex gap-2 rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-[13px] leading-5 text-destructive">
       <Icon name="warning" size={14} className="mt-[3px] shrink-0" />
       <span className="min-w-0 break-words">{message}</span>
     </div>
@@ -230,7 +230,7 @@ function GithubCode({ code, cancel }: { code: { userCode: string; verificationUr
         <Waiting provider="github" />
         {cancel}
       </div>
-      <div className="flex flex-col items-center gap-3 rounded-[6px] bg-layer-2 px-4 py-5 text-center shadow-[inset_0_0_0_0.5px_var(--border)]">
+      <div className="flex flex-col items-center gap-3 rounded-xl border border-border-muted bg-layer-1 px-4 py-5 text-center">
         <div className="flex items-center gap-1">
           <span className="select-all font-mono text-[28px] font-semibold leading-9 tracking-[0.12em] text-foreground">{code.userCode}</span>
           <IconBtn label={copied ? "Copied" : "Copy code"} onClick={copy}>

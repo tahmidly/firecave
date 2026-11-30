@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import type { WebContents } from "electron";
 import { isApprovedRoot } from "./fs-safe";
+import { agentLaunchLine } from "./agents";
 
 /** Minimal surface shared by a real PTY and the pipe fallback. */
 interface Term {
@@ -71,8 +72,11 @@ function send(owner: WebContents, ch: string, payload: unknown) {
   if (!owner.isDestroyed()) owner.send(ch, payload);
 }
 
-export function terminalCreate(owner: WebContents, opts: unknown): string {
-  const o = (opts && typeof opts === "object" ? opts : {}) as { cwd?: unknown; cols?: unknown; rows?: unknown };
+export async function terminalCreate(owner: WebContents, opts: unknown): Promise<string> {
+  const o = (opts && typeof opts === "object" ? opts : {}) as { cwd?: unknown; cols?: unknown; rows?: unknown; agent?: unknown };
+  // An agent tab: start the detected CLI inside the shell (the shell stays when the agent exits).
+  const launch = o.agent !== undefined ? await agentLaunchLine(o.agent) : null;
+  if (o.agent !== undefined && !launch) throw new Error("That agent isn't installed");
   let cwd: string;
   if (o.cwd === null || o.cwd === undefined || o.cwd === "") {
     cwd = os.homedir();
@@ -134,6 +138,7 @@ export function terminalCreate(owner: WebContents, opts: unknown): string {
     };
   }
   terms.set(id, { term, owner });
+  if (launch) setTimeout(() => terms.get(id)?.term.write(`${launch}\r`), 400);
   return id;
 }
 

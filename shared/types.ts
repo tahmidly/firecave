@@ -103,16 +103,43 @@ export interface RunOptions {
   sessionId?: string;
   /** Exact tool rules the user approved for this run, e.g. Bash(mkdir x) */
   allowedTools?: string[];
-  permissionMode?: "acceptEdits" | "default" | "plan";
+  permissionMode?: "auto" | "acceptEdits" | "default" | "plan";
   /** chat = plain conversation, no tools or files; code = project work with tools */
   mode?: AppMode;
   effort?: Effort;
   /** Which conversation this run belongs to, so every device can see it is busy */
   convId?: string;
+  /** Claude Code fast mode (faster output on supported models; needs extra usage on the account) */
+  fast?: boolean;
+  /** Images sent with this prompt (Claude Code only: passed as image blocks via stream-json input) */
+  images?: PromptImage[];
   /** Set by the main process only: renderer-supplied values are discarded. */
   mcpConfig?: string;
   pluginDirs?: string[];
   isolate?: boolean;
+}
+
+/** Context window breakdown from Claude Code's `/context` (category names come straight from the CLI). */
+export interface ContextReport {
+  model?: string;
+  usedTokens: number;
+  windowTokens: number;
+  /** "System prompt", "Messages", "Free space", … Deferred rows are loaded on demand and not counted as used. */
+  rows: { name: string; tokens: number; deferred?: boolean }[];
+  at: number;
+}
+
+/** Git details for a project folder. */
+export interface GitInfo {
+  isRepo: boolean;
+  branch?: string;
+  detached?: boolean;
+  /** Top of the working tree */
+  root?: string;
+  /** The main checkout (differs from root in a linked worktree) */
+  mainRoot?: string;
+  /** True for the main checkout, false for a linked worktree */
+  mainCheckout?: boolean;
 }
 
 export type AppMode = "chat" | "code";
@@ -144,6 +171,14 @@ export interface ChatMessage {
   role: "user" | "assistant";
   text: string;
   tools: ToolCall[];
+  /** Images sent with a user message: small preview data URLs (the full images go to the CLI, not into history). */
+  images?: string[];
+}
+
+/** An image attached to a prompt (base64, no data: prefix). */
+export interface PromptImage {
+  mediaType: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+  data: string;
 }
 
 export interface Conversation {
@@ -154,7 +189,13 @@ export interface Conversation {
   provider?: ProviderId;
   mode?: AppMode;
   effort?: Effort;
+  /** Claude Code fast mode for this session */
+  fast?: boolean;
+  /** A terminal agent (Codex, OpenCode, …) running in a PTY instead of the chat transport */
+  agent?: string;
   sessionId?: string;
+  /** Context breakdown from the last `/context` check */
+  context?: ContextReport;
   /** Pinned to the sidebar's Starred section */
   starred?: boolean;
   /** Context size of the last turn and total cost so far, from the CLI's result events */
@@ -303,8 +344,39 @@ export interface LocalClawApi {
   projectCreate?(opts: { parent: string; name: string; git: boolean }): Promise<{ path: string; gitError?: string }>;
   /** Desktop only: open a project folder in Explorer / Finder. */
   projectReveal?(dir: string): Promise<void>;
-  /** Desktop only: open a shell (PTY) in an approved project folder, or the home folder when cwd is null. Returns its id. */
-  terminalCreate?(opts: { cwd: string | null; cols: number; rows: number }): Promise<string>;
+  /** Desktop only: `git clone` a URL into parent/name. Progress arrives through onCloneProgress. */
+  projectClone?(opts: { url: string; parent: string; name?: string }): Promise<{ path: string }>;
+  projectCloneCancel?(): Promise<void>;
+  onCloneProgress?(cb: (p: { phase: string; percent?: number }) => void): () => void;
+  /** Desktop only: branch / checkout details of a folder. */
+  gitInfo?(dir: string): Promise<GitInfo>;
+  /** Desktop only: local branches (recent first) and the number of uncommitted changed files. */
+  gitBranches?(dir: string): Promise<{ current?: string; branches: string[]; changed: number }>;
+  /** Desktop only: switch to a branch, or create it (create=true). Refuses with uncommitted changes. */
+  gitSwitch?(dir: string, branch: string, create?: boolean): Promise<void>;
+  /** Desktop only: new linked worktree on its own branch ("<repo>-worktrees/<branch>"); returns its folder. */
+  gitWorktreeAdd?(dir: string, branch: string, base?: string): Promise<string>;
+  /** Desktop only: remove a linked worktree (clean only), optionally deleting its merged branch. */
+  gitWorktreeRemove?(dir: string, deleteBranch?: boolean): Promise<{ branchDeleted: boolean; note?: string }>;
+  /** Desktop only: this computer's name (shown under the composer). */
+  hostName?(): Promise<string>;
+  /** Desktop only: context window breakdown of a Claude session (`/context`, no model call). */
+  contextUsage?(opts: { sessionId?: string; cwd?: string | null; model?: string; mode?: AppMode }): Promise<ContextReport | null>;
+  /** Desktop only: task trackers (Jira, Linear, GitHub issues) read with the connected integrations' credentials. */
+  trackersStatus?(): Promise<TrackerStatus[]>;
+  trackersList?(q: TrackerQuery): Promise<TrackerIssue[]>;
+  trackersGet?(tracker: TrackerId, id: string): Promise<TrackerIssue>;
+  /** Desktop only, Jira only (others: []): the workspace's projects, recently viewed first. Cached ~5 minutes. */
+  trackersProjects?(tracker: TrackerId, refresh?: boolean): Promise<TrackerProject[]>;
+  /** Desktop only, Jira only: the workflow transitions available on an issue right now. */
+  trackersTransitions?(tracker: TrackerId, key: string): Promise<TrackerTransition[]>;
+  /** Desktop only, Jira only: move an issue through a transition; returns the refreshed issue. */
+  trackersTransition?(tracker: TrackerId, key: string, transitionId: string): Promise<TrackerIssue>;
+  /** Desktop only, Jira only: edit fields (due date; null clears it); returns the refreshed issue. */
+  trackersUpdate?(tracker: TrackerId, key: string, fields: TrackerIssueUpdate): Promise<TrackerIssue>;
+  /** Desktop only: open a shell (PTY) in an approved project folder, or the home folder when cwd is null. Returns its id.
+   *  With `agent`, that detected agent CLI is started in the shell. */
+  terminalCreate?(opts: { cwd: string | null; cols: number; rows: number; agent?: string }): Promise<string>;
   terminalWrite?(id: string, data: string): Promise<void>;
   terminalResize?(id: string, cols: number, rows: number): Promise<void>;
   terminalKill?(id: string): Promise<void>;
@@ -327,4 +399,80 @@ export interface LocalClawApi {
   settingsSet(key: string, value: string): Promise<void>;
   fsList(root: string, rel: string): Promise<FsEntry[]>;
   fsRead(root: string, rel: string): Promise<FsFile>;
+}
+
+export type TrackerId = "jira" | "linear" | "github";
+
+/** One issue / ticket from a task tracker, normalised across Jira, Linear and GitHub. */
+export interface TrackerIssue {
+  tracker: TrackerId;
+  /** Tracker's own id (Jira issue key, Linear issue id, GitHub "owner/repo#123") */
+  id: string;
+  /** Short human key: "ABC-123", "ENG-42", "repo#123" */
+  key: string;
+  title: string;
+  url: string;
+  state: string;
+  /** For the state pill colour */
+  stateKind?: "todo" | "progress" | "done" | "other";
+  assignee?: string;
+  updatedAt: number;
+  priority?: string;
+  labels?: string[];
+  /** Markdown (Jira ADF converted; Linear/GitHub as written), at most 20k characters. Only filled by trackersGet. */
+  body?: string;
+  /** Project / team / repository name */
+  container?: string;
+  /** Issue type name ("Bug", "Story", "Task"…) and its icon URL (Jira) */
+  type?: string;
+  typeIcon?: string;
+  /** YYYY-MM-DD */
+  dueDate?: string;
+  createdAt?: number;
+  reporter?: string;
+  /** 24px avatar URL of the assignee (Jira) */
+  assigneeAvatar?: string;
+}
+
+/** A Jira workflow transition: its id, its label and the status it leads to. */
+export interface TrackerTransition {
+  id: string;
+  name: string;
+  to: string;
+  toKind: "todo" | "progress" | "done" | "other";
+}
+
+/** A Jira project for the Projects sidebar. `avatar` is a data: URL (Jira avatars need auth, so main fetches them). */
+export interface TrackerProject {
+  key: string;
+  name: string;
+  avatar?: string;
+  /** In the account's "recently viewed" list (listed first) */
+  recent?: boolean;
+}
+
+export interface TrackerIssueUpdate {
+  /** YYYY-MM-DD, or null to clear */
+  dueDate?: string | null;
+}
+
+export interface TrackerQuery {
+  tracker: TrackerId;
+  /** Free text search */
+  query?: string;
+  /** Only issues assigned to the signed-in account (default true) */
+  assignedToMe?: boolean;
+  /** Jira project key / Linear team key / GitHub "owner/repo" */
+  project?: string;
+  /** Also return finished issues (Jira only; default false) */
+  includeDone?: boolean;
+  /** Server-side order (Jira only; default "updated"). Due date sorts soonest first. */
+  sort?: "updated" | "created" | "priority" | "duedate";
+}
+
+export interface TrackerStatus {
+  id: TrackerId;
+  name: string;
+  connected: boolean;
+  account?: string;
 }
