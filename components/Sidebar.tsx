@@ -298,7 +298,12 @@ export function Sidebar({
             key={a.id}
             role="button"
             tabIndex={-1}
-            onClick={() => !busy && onSelect(c.id)}
+            onClick={() => {
+              if (busy) return;
+              onSelect(c.id);
+              // Let the session render, then open and scroll to this subagent's card.
+              setTimeout(() => window.dispatchEvent(new CustomEvent("firecave:focus-tool", { detail: a.id })), 120);
+            }}
             title={a.kind ? `${a.title} · ${a.kind}` : a.title}
             className={cn(
               "oc-row flex w-full shrink-0 cursor-default items-center gap-2 rounded-[6px] pe-2 text-faint hover:text-muted-foreground",

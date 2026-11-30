@@ -288,6 +288,34 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
         const sid = ev.session_id;
         update(id, (c) => ({ ...c, sessionId: sid }));
       }
+      // Events from a subagent carry the Agent/Task call that started it: keep them inside that call, not the main chat.
+      const parent = typeof ev.parent_tool_use_id === "string" && ev.parent_tool_use_id ? ev.parent_tool_use_id : null;
+      if (parent && (ev.type === "assistant" || ev.type === "user" || ev.type === "stream_event")) {
+        if (ev.type === "assistant") {
+          const content = (ev.message as { content?: Array<Record<string, unknown>> })?.content ?? [];
+          for (const c of content) {
+            if (c.type === "tool_use") {
+              const step: ToolCall = { id: String(c.id), name: String(c.name), input: JSON.stringify(c.input) };
+              patchTool(id, parent, (t) => ((t.steps ?? []).some((x) => x.id === step.id) ? t : { ...t, steps: [...(t.steps ?? []), step] }));
+            } else if (c.type === "text" && typeof c.text === "string" && c.text.trim()) {
+              const text = c.text;
+              patchTool(id, parent, (t) => ({ ...t, subText: t.subText ? `${t.subText}\n\n${text}` : text }));
+            }
+          }
+        } else if (ev.type === "user") {
+          const content = (ev.message as { content?: unknown })?.content;
+          if (Array.isArray(content)) {
+            for (const c of content as Array<Record<string, unknown>>) {
+              if (c.type !== "tool_result") continue;
+              const raw = c.content;
+              const text = typeof raw === "string" ? raw : JSON.stringify(raw);
+              const sid = String(c.tool_use_id);
+              patchTool(id, parent, (t) => ({ ...t, steps: (t.steps ?? []).map((x) => (x.id === sid ? { ...x, result: text, isError: !!c.is_error } : x)) }));
+            }
+          }
+        }
+        return;
+      }
       if (ev.type === "system" && ev.subtype === "permission_denied" && typeof ev.tool_use_id === "string") {
         const reason = String(ev.message ?? "Permission required");
         const overridable = ev.decision_reason_type !== "safetyCheck";

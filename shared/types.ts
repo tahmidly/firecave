@@ -134,6 +134,9 @@ export interface ToolCall {
   isError?: boolean;
   /** Set when the CLI denied this call and is waiting on the user */
   denied?: { reason: string; overridable?: boolean; state: "pending" | "allowed" | "rejected" };
+  /** Subagent (Agent / Task tool): the tool calls it made and the text it wrote, from events tagged with this call as parent */
+  steps?: ToolCall[];
+  subText?: string;
 }
 
 export interface ChatMessage {

@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Markdown } from "@/components/Markdown";
 import type { ToolCall } from "@/shared/types";
 import { CopyButton } from "@/components/CopyButton";
 import { Icon, type IconName } from "@/components/Icon";
@@ -220,7 +221,62 @@ function Args({ t }: { t: ToolCall }) {
   );
 }
 
+/** Text of a tool result that may be a JSON array of content blocks. */
+function resultText(raw?: string): string {
+  if (!raw) return "";
+  try {
+    const v = JSON.parse(raw) as unknown;
+    if (Array.isArray(v)) return v.map((b) => (b && typeof b === "object" && "text" in b ? String((b as { text: unknown }).text) : "")).filter(Boolean).join("\n\n");
+  } catch {
+    /* plain text */
+  }
+  return raw;
+}
+
+/** A subagent: its task, each step it took (live), and its final answer. */
+function AgentDetails({ t }: { t: ToolCall }) {
+  const inp = parse(t);
+  const steps = t.steps ?? [];
+  const result = resultText(t.result);
+  return (
+    <div className="flex flex-col gap-3">
+      {typeof inp.prompt === "string" && inp.prompt && (
+        <div className="flex flex-col gap-1">
+          <span className="text-[12px] font-[530] text-faint">Task</span>
+          <div className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-[6px] bg-layer-1 px-3 py-2 text-[13px] leading-5 text-muted-foreground">{inp.prompt}</div>
+        </div>
+      )}
+      {steps.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <span className="text-[12px] font-[530] text-faint">
+            {steps.length} step{steps.length === 1 ? "" : "s"}
+          </span>
+          <div className="flex flex-col border-l border-border-muted pl-2">
+            {steps.map((s) => (
+              <ToolCard key={s.id} tool={s} running={t.result === undefined} canAct={false} onAllow={() => {}} onReject={() => {}} />
+            ))}
+          </div>
+        </div>
+      )}
+      {t.subText && t.result === undefined && (
+        <div className="text-[13px] leading-5 text-muted-foreground">
+          <Markdown>{t.subText}</Markdown>
+        </div>
+      )}
+      {result && (
+        <div className="flex flex-col gap-1">
+          <span className={cn("text-[12px] font-[530]", t.isError ? "text-destructive" : "text-faint")}>{t.isError ? "Failed" : "Result"}</span>
+          <div className={cn("text-[13px] leading-5", t.isError ? "text-destructive" : "text-foreground")}>
+            <Markdown>{result}</Markdown>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Details({ t }: { t: ToolCall }) {
+  if (t.name === "Agent" || t.name === "Task") return <AgentDetails t={t} />;
   if (t.name === "Bash" || t.name === "PowerShell") return <ShellOutput t={t} />;
   if (t.name === "TodoWrite") return <Todos t={t} />;
   const diff = edits(t) ? <Diff t={t} /> : null;
@@ -295,6 +351,17 @@ interface Props {
 
 export function ToolCard({ tool: t, running, canAct, onAllow, onReject }: Props) {
   const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  // Clicking a subagent in the sidebar opens its card here and scrolls to it.
+  useEffect(() => {
+    const onFocus = (e: Event) => {
+      if ((e as CustomEvent<string>).detail !== t.id) return;
+      setOpen(true);
+      requestAnimationFrame(() => root.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+    };
+    window.addEventListener("firecave:focus-tool", onFocus);
+    return () => window.removeEventListener("firecave:focus-tool", onFocus);
+  }, [t.id]);
   const { title, icon } = meta(t.name);
   const pending = t.denied?.state === "pending";
   const inFlight = running && t.result === undefined && !t.denied;
@@ -302,7 +369,7 @@ export function ToolCard({ tool: t, running, canAct, onAllow, onReject }: Props)
   const sub = subtitle(t);
 
   return (
-    <div className="flex w-full min-w-0 flex-col">
+    <div ref={root} data-tool-id={t.id} className="flex w-full min-w-0 scroll-mt-4 flex-col">
       <Trigger open={open} onToggle={() => setOpen((o) => !o)} icon={icon} busy={inFlight} error={t.isError && !pending} title={title}>
         {sub && <span className="min-w-0 truncate text-muted-foreground">{sub}</span>}
         <DiffChanges t={t} />
