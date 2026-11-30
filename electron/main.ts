@@ -542,6 +542,15 @@ app.whenReady().then(async () => {
   ipcMain.handle("terminal:resize", (e, id: unknown, cols: unknown, rows: unknown) => terminalResize(e.sender, id, cols, rows));
   ipcMain.handle("terminal:kill", (e, id: unknown) => terminalKill(e.sender, id));
   // Projects: desktop only (creating folders and opening Explorer are local actions).
+  // "+" → Attach files: desktop only; returns paths for @mentions, reads nothing.
+  ipcMain.handle("dialog:files", async (_e, defaultPath: unknown) => {
+    if (!win) return [];
+    const r = await dialog.showOpenDialog(win, {
+      properties: ["openFile", "multiSelections"],
+      defaultPath: typeof defaultPath === "string" && path.isAbsolute(defaultPath) && existsSync(defaultPath) ? defaultPath : undefined,
+    });
+    return r.canceled ? [] : r.filePaths;
+  });
   ipcMain.handle("project:defaultParent", () => defaultProjectParent());
   ipcMain.handle("project:create", (_e, opts: unknown) => createProject(opts));
   ipcMain.handle("project:reveal", async (_e, dir: unknown) => {

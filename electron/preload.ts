@@ -9,6 +9,7 @@ const api: LocalClawApi = {
   getStatus: () => ipcRenderer.invoke("claude:status"),
   providersStatus: () => ipcRenderer.invoke("providers:status"),
   selectFolder: () => ipcRenderer.invoke("dialog:folder"),
+  selectFiles: (defaultPath) => ipcRenderer.invoke("dialog:files", defaultPath),
   startRun: (opts) => ipcRenderer.invoke("claude:start", opts),
   cancelRun: (runId) => ipcRenderer.invoke("claude:cancel", runId),
   dbList: () => ipcRenderer.invoke("db:list"),

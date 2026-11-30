@@ -57,6 +57,8 @@ interface Props {
   projectsOpen?: boolean;
   /** Pin / unpin a session in the Starred section. */
   onStar?: (id: string, starred: boolean) => void;
+  /** Open a subagent in its own tab. */
+  onOpenSubagent?: (convId: string, toolId: string) => void;
   /** Start a new session in a folder (the "+" on a folder heading). */
   onNewInFolder?: (dir: string) => void;
 }
@@ -110,6 +112,7 @@ export function Sidebar({
   projectsOpen = false,
   onStar,
   onNewInFolder,
+  onOpenSubagent,
 }: Props) {
   /** Folder groups the user collapsed (by path; "" = no project). */
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
@@ -300,8 +303,9 @@ export function Sidebar({
             tabIndex={-1}
             onClick={() => {
               if (busy) return;
+              if (onOpenSubagent) return onOpenSubagent(c.id, a.id);
               onSelect(c.id);
-              // Let the session render, then open and scroll to this subagent's card.
+              // No tab support (e.g. phone drawer): open the session and scroll to this subagent's card.
               setTimeout(() => window.dispatchEvent(new CustomEvent("firecave:focus-tool", { detail: a.id })), 120);
             }}
             title={a.kind ? `${a.title} · ${a.kind}` : a.title}

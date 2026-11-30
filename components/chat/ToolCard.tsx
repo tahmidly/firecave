@@ -234,7 +234,7 @@ function resultText(raw?: string): string {
 }
 
 /** A subagent: its task, each step it took (live), and its final answer. */
-function AgentDetails({ t }: { t: ToolCall }) {
+export function AgentDetails({ t }: { t: ToolCall }) {
   const inp = parse(t);
   const steps = t.steps ?? [];
   const result = resultText(t.result);

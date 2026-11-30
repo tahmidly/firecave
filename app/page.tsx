@@ -18,6 +18,19 @@ import { ProjectPicker } from "@/components/ProjectPicker";
 import { NewProjectDialog } from "@/components/NewProjectDialog";
 import { ProjectsPage, type ProjectSummary } from "@/components/ProjectsPage";
 import { HomePage, exportSession } from "@/components/HomePage";
+import { SubagentView, subagentInfo } from "@/components/SubagentView";
+
+/** Subagent tabs: "sub:<session id>:<Agent/Task tool call id>". */
+const subId = (convId: string, toolId: string) => `sub:${convId}:${toolId}`;
+function parseSub(id: string | null | undefined): { convId: string; toolId: string } | null {
+  if (!id?.startsWith("sub:")) return null;
+  const [, convId, ...rest] = id.split(":");
+  return convId && rest.length ? { convId, toolId: rest.join(":") } : null;
+}
+function findTool(c: Conversation | undefined, toolId: string): ToolCall | undefined {
+  for (const m of c?.messages ?? []) for (const t of m.tools) if (t.id === toolId) return t;
+  return undefined;
+}
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Btn } from "@/components/settings-ui";
@@ -106,6 +119,8 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   const [home, setHome] = useState(false);
   /** Which mode Home is showing (Home can show a mode that has no open session yet). */
   const [homeMode, setHomeMode] = useState<AppMode | null>(null);
+  /** A subagent open in its own tab ("sub:<session>:<tool>"), shown in place of its session. */
+  const [subView, setSubView] = useState<string | null>(null);
   /** Session header ⋯ menu: inline rename and delete confirmation. */
   const [renaming, setRenaming] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -120,6 +135,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   /** Any navigation (settings, a session, a new session) also leaves the Projects page. */
   const setShowSettings = (v: SettingsPageId | null) => {
     setShowProjects(false);
+    setSubView(null);
     setShowSettingsRaw(v);
   };
   /** Sidebar open/closed, remembered across launches. */
@@ -395,6 +411,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
       return;
     }
     setHome(false); // opening or creating a session leaves Home
+    setSubView((v) => (v && parseSub(v)?.convId === activeId ? v : null));
     setOpenTabs((t) => (t.includes(activeId) ? t : [...t, activeId]));
     const c = list.find((x) => x.id === activeId);
     const m = c?.mode ?? "code";
@@ -441,7 +458,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
 
   useEffect(() => {
     if (!loaded) return;
-    setOpenTabs((t) => t.filter((id) => list.some((c) => c.id === id)));
+    setOpenTabs((t) => t.filter((id) => list.some((c) => c.id === (parseSub(id)?.convId ?? id))));
   }, [list, loaded]);
 
   useEffect(() => {
@@ -612,7 +629,23 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   const empty = conv.messages.length === 0;
 
   // Tabs in the title bar: the open sessions, in the order they were opened.
-  const tabs = openTabs.map((id) => list.find((c) => c.id === id)).filter((c): c is Conversation => !!c && (c.mode ?? "code") === mode);
+  const tabs = openTabs
+    .map((id): Conversation | undefined => {
+      const sub = parseSub(id);
+      if (!sub) return list.find((c) => c.id === id);
+      const parent = list.find((c) => c.id === sub.convId);
+      const tool = findTool(parent, sub.toolId);
+      if (!parent || !tool) return undefined;
+      // A tab-shaped stand-in: the title bar only reads id, title, cwd and mode.
+      return { ...parent, id, title: subagentInfo(tool).title, messages: [] };
+    })
+    .filter((c): c is Conversation => !!c && (c.mode ?? "code") === mode);
+  /** Subagent tabs whose subagent is still working (spinner on the tab). */
+  const runningSubTabs = openTabs.filter((id) => {
+    const sub = parseSub(id);
+    if (!sub || !busyIds.includes(sub.convId)) return false;
+    return findTool(list.find((c) => c.id === sub.convId), sub.toolId)?.result === undefined;
+  });
 
   /** Close several tabs at once (titlebar context menu), switching to `keep` if the active one goes. */
   function closeTabs(ids: string[], keep: string) {
@@ -623,6 +656,12 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   /** Close a tab. Closing the last one of this mode shows Home instead of opening a blank session. */
   function closeTab(id: string) {
     const rest = openTabs.filter((t) => t !== id);
+    if (parseSub(id)) {
+      // Closing a subagent tab goes back to its session.
+      setOpenTabs(rest);
+      if (subView === id) setSubView(null);
+      return;
+    }
     setOpenTabs(rest);
     if (id !== activeId && !home) return;
     const here = tabs.filter((c) => c.id !== id).map((c) => c.id);
@@ -638,9 +677,26 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
 
   /** Select a session from a list (also leaves Home when it is the session that was already active). */
   const openSession = (id: string) => {
+    const sub = parseSub(id);
+    if (sub) return openSubagent(sub.convId, sub.toolId);
     setActiveId(id);
     setShowSettings(null);
     setHome(false);
+  };
+
+  /** Open a subagent in its own tab (like Claude Code), next to its session's tab. */
+  const openSubagent = (convId: string, toolId: string) => {
+    const id = subId(convId, toolId);
+    setShowSettings(null);
+    setHome(false);
+    setActiveId(convId);
+    setOpenTabs((t) => {
+      const base = t.includes(convId) ? t : [...t, convId];
+      if (base.includes(id)) return base;
+      const at = base.indexOf(convId);
+      return [...base.slice(0, at + 1), id, ...base.slice(at + 1)];
+    });
+    setSubView(id);
   };
 
   /** The 5-hour plan window from the last run, shown next to the send button. */
@@ -705,6 +761,29 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
       effort={conv.effort ?? "default"}
       onEffort={(e) => update(conv.id, (c) => ({ ...c, effort: e as Effort }))}
       limit={fiveHour}
+      onAttach={
+        api?.selectFiles
+          ? async () => {
+              const files = await api.selectFiles!(conv.cwd ?? undefined);
+              if (!files.length) return;
+              // Paths inside the project are mentioned relative to it, like Claude Code's @file.
+              const root = conv.cwd ? conv.cwd.replace(/[\\/]+$/, "") : null;
+              const mention = (f: string) => {
+                const rel = root && f.toLowerCase().startsWith(root.toLowerCase() + (f.includes("\\") ? "\\" : "/")) ? f.slice(root.length + 1) : f;
+                return "@" + (/\s/.test(rel) ? `"${rel}"` : rel);
+              };
+              setInput((v) => `${v}${v && !/\s$/.test(v) ? " " : ""}${files.map(mention).join(" ")} `);
+            }
+          : undefined
+      }
+      onShell={
+        mode === "code"
+          ? () => {
+              setPanel(true);
+              setPanelRequest({ kind: "terminal", n: Date.now() });
+            }
+          : undefined
+      }
       subagents={subagents}
       onSubagents={mode === "code" && provider === "claude" ? setSubagents : undefined}
       project={empty && <ProjectPicker inline cwd={conv.cwd} recent={recent} onPick={setFolder} onBrowse={pickFolder} onNone={() => setFolder(null)} />}
@@ -974,8 +1053,8 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
         </Dialog>
         <TitleBar
           tabs={tabs}
-          activeId={home ? null : activeId}
-          busyIds={busyIds}
+          activeId={subView ?? (home ? null : activeId)}
+          busyIds={[...busyIds, ...runningSubTabs]}
           onSelect={openSession}
           onClose={closeTab}
           onCloseTabs={closeTabs}
@@ -1003,6 +1082,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
                 {...sidebarProps}
                 list={list.filter((c) => (c.mode ?? "code") === mode)}
                 activeId={home ? null : activeId}
+                onOpenSubagent={openSubagent}
                 busy={false}
                 busyIds={busyIds}
                 searchRequest={searchRequest}
@@ -1028,7 +1108,26 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
             </div>
           )}
 
-          {home && !showProjects && !showSettings ? (
+          {subView && !showSettings && !showProjects && (() => {
+            const sub = parseSub(subView);
+            const parent = sub ? list.find((c) => c.id === sub.convId) : undefined;
+            return parent && sub ? findTool(parent, sub.toolId) : undefined;
+          })() ? (
+            <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-[10px] bg-background shadow-raised">
+              {(() => {
+                const sub = parseSub(subView)!;
+                const parent = list.find((c) => c.id === sub.convId)!;
+                return (
+                  <SubagentView
+                    parent={parent}
+                    tool={findTool(parent, sub.toolId)!}
+                    running={busyIds.includes(parent.id)}
+                    onBack={() => setSubView(null)}
+                  />
+                );
+              })()}
+            </div>
+          ) : home && !showProjects && !showSettings ? (
             <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-[10px] bg-background shadow-raised">
               <HomePage
                 mode={mode}

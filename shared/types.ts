@@ -270,6 +270,8 @@ export interface LocalClawApi {
   getStatus(): Promise<ClaudeStatus>;
   providersStatus(): Promise<ProviderStatus[]>;
   selectFolder(): Promise<string | null>;
+  /** Desktop only: pick files to mention in a message (paths only; nothing is read or uploaded). */
+  selectFiles?(defaultPath?: string): Promise<string[]>;
   startRun(opts: RunOptions): Promise<{ ok: boolean; error?: string }>;
   cancelRun(runId: string): Promise<void>;
   onRunMessage(cb: (msg: RunMessage) => void): () => void;

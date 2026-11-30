@@ -66,6 +66,9 @@ interface Props {
   placeholder?: string;
   cwd: string | null;
   onPickFolder: () => void;
+  /** "+" menu: attach files (as @mentions) and open a shell. Commands / Context are handled here. */
+  onAttach?: () => void;
+  onShell?: () => void;
   model: string;
   onModel: (m: string, provider: ProviderId) => void;
   provider: ProviderId;
@@ -179,15 +182,46 @@ function LimitReadout({ limit, className }: { limit: Limit; className?: string }
   );
 }
 
-const ADD_ITEMS: { icon: IconName; label: string; shortcut: string }[] = [
-  { icon: "photo", label: "Attach files", shortcut: "Ctrl U" },
-  { icon: "prompt", label: "Commands", shortcut: "/" },
-  { icon: "file-document", label: "Context", shortcut: "@" },
-  { icon: "terminal", label: "Shell", shortcut: "!" },
+type AddKind = "attach" | "commands" | "context" | "shell";
+const ADD_ITEMS: { id: AddKind; icon: IconName; label: string; shortcut: string }[] = [
+  { id: "attach", icon: "photo", label: "Attach files", shortcut: "Ctrl U" },
+  { id: "commands", icon: "prompt", label: "Commands", shortcut: "/" },
+  { id: "context", icon: "file-document", label: "Context", shortcut: "@" },
+  { id: "shell", icon: "terminal", label: "Shell", shortcut: "" },
 ];
+
+/** Run a "+" menu item. Commands and Context type their trigger character into the box. */
+function runAdd(kind: AddKind, p: Props, ta: HTMLTextAreaElement | null) {
+  if (kind === "attach") return p.onAttach?.();
+  if (kind === "shell") return p.onShell?.();
+  const ch = kind === "commands" ? "/" : "@";
+  // "/" starts the message; "@" goes at the end, after a space.
+  const next = kind === "commands" ? (p.value.startsWith("/") ? p.value : `/${p.value}`) : `${p.value}${p.value && !/\s$/.test(p.value) ? " " : ""}${ch}`;
+  p.onChange(next);
+  requestAnimationFrame(() => {
+    ta?.focus();
+    const pos = kind === "commands" ? 1 : next.length;
+    ta?.setSelectionRange(pos, pos);
+  });
+}
+
+const addEnabled = (kind: AddKind, p: Props) => (kind === "attach" ? !!p.onAttach : kind === "shell" ? !!p.onShell : true);
 
 export function Composer(p: Props) {
   const ref = useRef<HTMLTextAreaElement>(null);
+  // Ctrl/Cmd+U: attach files (the "+" menu shortcut).
+  const attach = p.onAttach;
+  useEffect(() => {
+    if (!attach) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "u") {
+        e.preventDefault();
+        attach();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [attach]);
   const mobile = useIsMobile();
   const touch = useIsTouch();
   // Phones: 1 to 6 lines of 24px text plus padding; desktop: up to ~10 lines.
@@ -281,10 +315,10 @@ export function Composer(p: Props) {
               <DropdownMenuContent align="start" side="top" sideOffset={8} className="w-60">
                 <DropdownMenuGroup>
                   {ADD_ITEMS.map((it) => (
-                    <DropdownMenuItem key={it.label} disabled>
-                      <Icon name={it.icon} className="text-faint" />
+                    <DropdownMenuItem key={it.label} disabled={!addEnabled(it.id, p)} onClick={() => runAdd(it.id, p, ref.current)}>
+                      <Icon name={it.icon} className="text-icon-muted" />
                       {it.label}
-                      <DropdownMenuShortcut>{it.shortcut}</DropdownMenuShortcut>
+                      {it.shortcut && <DropdownMenuShortcut>{it.shortcut}</DropdownMenuShortcut>}
                     </DropdownMenuItem>
                   ))}
                 </DropdownMenuGroup>
@@ -549,7 +583,16 @@ function MobileComposer({
       <BottomSheet open={sheet === "add"} onOpenChange={(o) => !o && close()} title="Add">
         <SheetSection label="Attach">
           {ADD_ITEMS.map((it) => (
-            <SheetOption key={it.label} icon={it.icon} label={it.label} disabled onSelect={close} />
+            <SheetOption
+              key={it.label}
+              icon={it.icon}
+              label={it.label}
+              disabled={!addEnabled(it.id, p)}
+              onSelect={() => {
+                close();
+                runAdd(it.id, p, taRef.current);
+              }}
+            />
           ))}
         </SheetSection>
         {p.mode === "code" && (
