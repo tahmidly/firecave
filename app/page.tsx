@@ -47,6 +47,7 @@ import { Btn } from "@/components/settings-ui";
 import { ResizeHandle, usePaneWidth } from "@/components/ResizeHandle";
 import { Composer } from "@/components/chat/Composer";
 import { ComposerFooter } from "@/components/chat/ComposerFooter";
+import { CLAUDE_FALLBACK, GEMINI_COMMANDS, claudeCommands } from "@/components/chat/SlashMenu";
 import { ContextPopover } from "@/components/chat/ContextPopover";
 import { Message } from "@/components/chat/Message";
 import { ruleFor } from "@/components/chat/ToolCard";
@@ -126,6 +127,15 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   const [input, setInput] = useState("");
   /** Images attached to the next message (paste, drop or "+" → Attach image). */
   const [images, setImages] = useState<AttachedImage[]>([]);
+  /** Claude Code's slash commands and skills, as the last session start reported them (remembered on this device). */
+  const [claudeSlash, setClaudeSlash] = useState<{ names: string[]; skills: string[] }>(() => {
+    try {
+      const v = JSON.parse(loadPref("localclaw.slash.claude") ?? "null") as { names?: string[]; skills?: string[] } | null;
+      return { names: v?.names ?? CLAUDE_FALLBACK, skills: v?.skills ?? [] };
+    } catch {
+      return { names: CLAUDE_FALLBACK, skills: [] };
+    }
+  });
   /** A ticket from Tasks waiting to be sent: a tag in the box, the full ticket text goes to the agent. */
   const [issueAttach, setIssueAttach] = useState<TrackerIssue | null>(null);
   /** Runs in progress on this device, per session (convId -> runId). Several sessions can work at once. */
@@ -425,7 +435,16 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
         update(msg.convId, (c) => ({ ...c, messages: [...c.messages, { id: mid, role: "assistant", text: "", tools: [], startedAt: Date.now() }] }));
         return;
       }
-      const id = runsRef.current.get(msg.runId);
+      let id = runsRef.current.get(msg.runId);
+      if (!id && msg.kind !== "stderr" && msg.convId && listRef.current.some((c) => c.id === msg.convId)) {
+        id = msg.convId;
+        runsRef.current.set(msg.runId, id);
+        const cid = id;
+        if (msg.kind !== "exit") {
+          setRuns((r) => ({ ...r, [cid]: msg.runId }));
+          setRunQueue((q) => ({ ...q, [cid]: [...(q[cid] ?? []), msg.runId] }));
+        }
+      }
       if (!id) return;
       const mid = msgOf.current.get(msg.runId);
       const pa = (fn: (m: ChatMessage) => ChatMessage) => patchAssistant(id, fn, mid);
@@ -442,6 +461,23 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
         return;
       }
       const ev = msg.event;
+      if ((ev.type === "user" || ev.type === "system") && JSON.stringify(ev).includes("<agent-message from=")) {
+        const content = (ev.message as { content?: unknown } | undefined)?.content;
+        const text = typeof content === "string" ? content : Array.isArray(content) ? (content as Array<Record<string, unknown>>).map((b) => (typeof b.text === "string" ? b.text : "")).join("\n") : "";
+        for (const m of text.matchAll(/<agent-message from="([\w-]+)">([\s\S]*?)(?:<\/agent-message>|$)/g)) {
+          const agentId = m[1];
+          const body = m[2].split(/The report follows:\s*\n/)[1] ?? m[2];
+          const report = body.replace(/^ {2}/gm, "").trim();
+          if (!report) continue;
+          update(id, (c) => ({
+            ...c,
+            messages: c.messages.map((x) => ({
+              ...x,
+              tools: x.tools.map((t) => (typeof t.result === "string" && t.result.includes(`"${agentId}"`) ? { ...t, handback: t.handback ?? report } : t)),
+            })),
+          }), false);
+        }
+      }
       if ((ev.type === "user" || ev.type === "system") && JSON.stringify(ev).includes("<task-notification>")) {
         const raw = JSON.stringify(ev);
         const unescape = (x: string) => {
@@ -469,6 +505,11 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
         }
         return;
       }
+      if (ev.type === "system" && ev.subtype === "init" && Array.isArray(ev.slash_commands)) {
+        const next = { names: (ev.slash_commands as unknown[]).map(String), skills: Array.isArray(ev.skills) ? (ev.skills as unknown[]).map(String) : [] };
+        setClaudeSlash(next);
+        savePref("localclaw.slash.claude", JSON.stringify(next));
+      }
       if (ev.type === "system" && typeof ev.session_id === "string") {
         const sid = ev.session_id;
         update(id, (c) => ({ ...c, sessionId: sid }));
@@ -479,6 +520,13 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
         if (ev.type === "assistant") {
           const content = (ev.message as { content?: Array<Record<string, unknown>> })?.content ?? [];
           for (const c of content) {
+            if (c.type === "tool_use" && c.name === "SubagentHandback") {
+              const inp = (c.input ?? {}) as Record<string, unknown>;
+              const report = Object.values(inp)
+                .filter((v): v is string => typeof v === "string")
+                .sort((a, b) => b.length - a.length)[0];
+              if (report) patchTool(id, parent, (t) => ({ ...t, handback: report }));
+            }
             if (c.type === "tool_use") {
               const step: ToolCall = { id: String(c.id), name: String(c.name), input: JSON.stringify(c.input) };
               patchTool(id, parent, (t) => ((t.steps ?? []).some((x) => x.id === step.id) ? t : { ...t, steps: [...(t.steps ?? []), step] }));
@@ -708,6 +756,11 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
 
   function send() {
     const typed = input.trim();
+    if (/^\/clear\s*$/i.test(typed) && conv) {
+      setInput("");
+      createConv(conv.cwd, conv.model, conv.mode ?? "code", conv);
+      return;
+    }
     const pics = images;
     const ticket = issueAttach;
     if ((!typed && !pics.length && !ticket) || !conv || (busyHere && !runId)) return;
@@ -1063,6 +1116,7 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
       onRemoveImage={(id) => setImages((cur) => cur.filter((x) => x.id !== id))}
       issue={issueAttach ? { tracker: issueAttach.tracker, key: issueAttach.key, title: issueAttach.title, url: issueAttach.url } : null}
       onRemoveIssue={() => setIssueAttach(null)}
+      commands={provider === "claude" ? claudeCommands(claudeSlash.names, claudeSlash.skills) : provider === "gemini" ? GEMINI_COMMANDS : undefined}
       subagents={subagents}
       onSubagents={mode === "code" && provider === "claude" ? setSubagents : undefined}
       fast={!!conv.fast}

@@ -23,6 +23,11 @@ export function subagentInfo(t: ToolCall): { title: string; kind?: string } {
  * report arrives later (Claude Code's <task-notification>, kept in `bg`), so until then it is still working.
  */
 export function workerState(t: ToolCall): { state: "running" | "done" | "error" | "stopped"; background: boolean; agentId?: string; report?: string } {
+  // Newer Claude Code: a foreground subagent hands its report back separately; the result only points to it.
+  if (typeof t.result === "string" && /report was delivered to you as a message from/i.test(t.result)) {
+    const agentId = /message from "([\w-]+)"/.exec(t.result)?.[1];
+    return { state: t.isError ? "error" : "done", background: false, agentId, report: t.handback ?? t.bg?.result ?? t.subText };
+  }
   const launch = typeof t.result === "string" && /^\s*Async agent launched/i.test(t.result);
   if (launch) {
     const agentId = /agentId:\s*([\w-]+)/.exec(t.result ?? "")?.[1];
@@ -30,7 +35,7 @@ export function workerState(t: ToolCall): { state: "running" | "done" | "error" 
     const state = !st ? "running" : st === "completed" ? "done" : st === "killed" || st === "stopped" ? "stopped" : st === "failed" ? "error" : "done";
     return { state, background: true, agentId, report: t.bg?.result ?? (state === "running" ? undefined : t.subText) };
   }
-  return { state: t.isError ? "error" : t.result !== undefined ? "done" : "running", background: false, report: t.result };
+  return { state: t.isError ? "error" : t.result !== undefined ? "done" : "running", background: false, report: t.handback ?? t.result };
 }
 
 /** A subagent opened in its own tab: header like a session, then its task, live steps and result. */

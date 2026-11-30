@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils";
 import { useIsMobile, useIsTouch } from "@/lib/use-mobile";
 import { BottomSheet, SheetOption, SheetSection } from "./BottomSheet";
 import { ModelPicker } from "./ModelPicker";
+import { SlashMenu, matchCommands, type SlashCommand } from "./SlashMenu";
 import "./chat.css";
 
 export const MODELS = [
@@ -109,6 +110,8 @@ interface Props {
   /** A ticket attached to the next message (from Tasks): shown as a tag; the full ticket goes to the agent on send. */
   issue?: IssueTag | null;
   onRemoveIssue?: () => void;
+  /** Slash commands for the "/" menu (from the agent CLI). */
+  commands?: SlashCommand[];
 }
 
 /** The ticket tag: tracker mark, key and title, like a link card in the box. */
@@ -303,6 +306,34 @@ export function Composer(p: Props) {
   const images = p.images ?? [];
   const mirrorRef = useRef<HTMLDivElement>(null);
 
+  // "/" menu: open while the box holds just "/word" (the command being typed), until Esc or a pick.
+  const [slashCursor, setSlashCursor] = useState(0);
+  const [slashDismissed, setSlashDismissed] = useState<string | null>(null);
+  const slashQuery = /^\/([\w:.-]*)$/.exec(p.value)?.[1];
+  const slashItems = slashQuery !== undefined && p.commands?.length && slashDismissed !== p.value ? matchCommands(p.commands, slashQuery) : [];
+  const slashOpen = slashItems.length > 0;
+  useEffect(() => setSlashCursor(0), [slashQuery]);
+  const pickCommand = (c: SlashCommand) => {
+    p.onChange(`/${c.name} `);
+    setSlashDismissed(`/${c.name} `);
+    requestAnimationFrame(() => {
+      const ta = ref.current;
+      ta?.focus();
+      ta?.setSelectionRange(c.name.length + 2, c.name.length + 2);
+    });
+  };
+  /** Keys for the "/" menu; true when the key was used. */
+  const slashKey = (e: React.KeyboardEvent<HTMLTextAreaElement>): boolean => {
+    if (!slashOpen) return false;
+    if (e.key === "ArrowDown") setSlashCursor((c) => (c + 1) % slashItems.length);
+    else if (e.key === "ArrowUp") setSlashCursor((c) => (c - 1 + slashItems.length) % slashItems.length);
+    else if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") pickCommand(slashItems[Math.min(slashCursor, slashItems.length - 1)]);
+    else if (e.key === "Escape") setSlashDismissed(p.value);
+    else return false;
+    e.preventDefault();
+    return true;
+  };
+
   /** Attach images and put their "[Image #n]" pills at the caret (Orca puts the pill where you paste). */
   async function addImages(files: File[]) {
     if (!p.onAddImages) return;
@@ -399,7 +430,12 @@ export function Composer(p: Props) {
     );
 
   return (
-    <div className={cn("mx-auto w-full max-w-[744px] px-3 pb-3", p.className)}>
+    <div className={cn("relative mx-auto w-full max-w-[744px] px-3 pb-3", p.className)}>
+      {slashOpen && (
+        <div className="absolute inset-x-3 bottom-full">
+          <SlashMenu items={slashItems} cursor={slashCursor} onPick={pickCommand} onHover={setSlashCursor} />
+        </div>
+      )}
       <form
         className="oc-composer group/composer relative w-full overflow-clip rounded-xl bg-background shadow-raised dark:bg-layer-1"
         onSubmit={(e) => {
@@ -484,6 +520,7 @@ export function Composer(p: Props) {
             void addImages(files);
           }}
           onKeyDown={(e) => {
+            if (!e.nativeEvent.isComposing && slashKey(e)) return;
             // On touch devices Enter is a newline (the soft keyboard has no Shift+Enter); send with the button.
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !touch) {
               e.preventDefault();

@@ -149,9 +149,9 @@ export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 export type ClaudeEvent = Record<string, unknown> & { type: string };
 
 export type RunMessage =
-  | { runId: string; kind: "event"; event: ClaudeEvent }
-  | { runId: string; kind: "stderr"; text: string }
-  | { runId: string; kind: "exit"; code: number | null; cancelled: boolean }
+  | { runId: string; kind: "event"; event: ClaudeEvent; convId?: string }
+  | { runId: string; kind: "stderr"; text: string; convId?: string }
+  | { runId: string; kind: "exit"; code: number | null; cancelled: boolean; convId?: string }
   /** A live Claude session started a reply on its own (a background agent reported back): a new turn in that chat. */
   | { runId: string; kind: "turn"; convId: string };
 
@@ -168,6 +168,8 @@ export interface ToolCall {
   subText?: string;
   /** A background subagent's own report, from Claude Code's <task-notification> when it finishes. */
   bg?: { status: string; result?: string };
+  /** A foreground subagent's report from its SubagentHandback (newer Claude Code returns only a pointer as the result). */
+  handback?: string;
 }
 
 export interface ChatMessage {

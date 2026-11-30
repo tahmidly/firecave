@@ -120,8 +120,10 @@ function liveKey(opts: RunOptions, args: string[]): string {
   return JSON.stringify([opts.cwd ?? "", args.filter((a, i) => a !== "--resume" && args[i - 1] !== "--resume")]);
 }
 
-function liveRun(opts: RunOptions, emit: (m: RunMessage) => void, file: string, args: string[], shell: boolean): { ok: boolean; error?: string } {
+function liveRun(opts: RunOptions, emitRaw: (m: RunMessage) => void, file: string, args: string[], shell: boolean): { ok: boolean; error?: string } {
   const convId = opts.convId;
+  // Every message names its chat, so a window that reloaded mid-reply can attach to the running session again.
+  const emit = (m: RunMessage) => emitRaw(m.kind === "turn" || !convId ? m : { ...m, convId });
   const key = liveKey(opts, args);
   let s = convId ? live.get(convId) : undefined;
   // Same settings: the message goes into the open session (queued by Claude if it is busy).
