@@ -109,6 +109,12 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
   /** Session header ⋯ menu: inline rename and delete confirmation. */
   const [renaming, setRenaming] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  /** Subagents option ("off" | "auto" | "2".."5"), remembered between launches. */
+  const [subagents, setSubagentsRaw] = useState(() => loadPref("localclaw.subagents") ?? "off");
+  const setSubagents = (v: string) => {
+    setSubagentsRaw(v);
+    savePref("localclaw.subagents", v);
+  };
   /** Project folder waiting for "Remove project" confirmation. */
   const [removingProject, setRemovingProject] = useState<string | null>(null);
   /** Any navigation (settings, a session, a new session) also leaves the Projects page. */
@@ -477,7 +483,19 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
         { id: uid(), role: "assistant", text: "", tools: [] },
       ],
     }));
-    void run(conv, prompt, conv.sessionId);
+    void run(conv, withSubagents(prompt), conv.sessionId);
+  }
+
+  /** Add the subagent instruction to what the CLI receives (the message shown in the chat stays as typed). */
+  function withSubagents(prompt: string): string {
+    if ((conv?.provider ?? "claude") !== "claude" || (conv?.mode ?? "code") !== "code" || !subagents || subagents === "off") return prompt;
+    const how =
+      subagents === "auto"
+        ? "Split this work across parallel subagents (the Agent / Task tool) wherever the parts are independent; choose how many is useful."
+        : `Split this work across exactly ${subagents} parallel subagents (the Agent / Task tool).`;
+    return `${prompt}
+
+[Firecave: ${how} Launch them in a single message so they run concurrently, give each a short clear description and a self-contained task, then combine their results into one answer.]`;
   }
 
   function regenerate() {
@@ -659,6 +677,8 @@ function Chat({ settings, onSetting }: { settings: Settings; onSetting: (k: stri
       effort={conv.effort ?? "default"}
       onEffort={(e) => update(conv.id, (c) => ({ ...c, effort: e as Effort }))}
       limit={fiveHour}
+      subagents={subagents}
+      onSubagents={mode === "code" && provider === "claude" ? setSubagents : undefined}
       project={empty && <ProjectPicker inline cwd={conv.cwd} recent={recent} onPick={setFolder} onBrowse={pickFolder} onNone={() => setFolder(null)} />}
     />
   );

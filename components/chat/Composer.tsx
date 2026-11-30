@@ -83,6 +83,9 @@ interface Props {
   extra?: React.ReactNode;
   /** Plan usage window (Claude Code's 5-hour limit), shown as a small ring + percentage left of send/stop. */
   limit?: Limit | null;
+  /** Subagents: "off", "auto" or a count ("2"…"5"). Claude is told to split the work across that many parallel subagents. */
+  subagents?: string;
+  onSubagents?: (v: string) => void;
   /** Project switcher chip, shown in the toolbar after the model and effort (Code mode). */
   project?: React.ReactNode;
 }
@@ -343,6 +346,38 @@ export function Composer(p: Props) {
                         {EFFORTS.map((e) => (
                           <DropdownMenuRadioItem key={e.id} value={e.id}>
                             <Option label={e.label} hint={e.hint} />
+                          </DropdownMenuRadioItem>
+                        ))}
+                      </DropdownMenuRadioGroup>
+                    </DropdownMenuGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+
+              {p.onSubagents && (
+                <DropdownMenu>
+                  <TipChip tip="Let Claude split the work across parallel subagents">
+                    <TooltipTrigger render={<DropdownMenuTrigger className={cn(chip, p.subagents && p.subagents !== "off" && "text-foreground")} />}>
+                      <Icon name="sessions-stack" className="shrink-0" />
+                      <span className="truncate leading-5">
+                        {!p.subagents || p.subagents === "off" ? "Subagents" : p.subagents === "auto" ? "Subagents: Auto" : `${p.subagents} subagents`}
+                      </span>
+                      <Chevron />
+                    </TooltipTrigger>
+                  </TipChip>
+                  <DropdownMenuContent align="start" side="top" sideOffset={8} className="w-64">
+                    <DropdownMenuGroup>
+                      <DropdownMenuLabel>Work with multiple agents</DropdownMenuLabel>
+                      <DropdownMenuRadioGroup value={p.subagents ?? "off"} onValueChange={(v) => p.onSubagents?.(v)}>
+                        <DropdownMenuRadioItem value="off" closeOnClick>
+                          <Option label="Off" hint="One agent does the work" />
+                        </DropdownMenuRadioItem>
+                        <DropdownMenuRadioItem value="auto" closeOnClick>
+                          <Option label="Auto" hint="Claude decides how many" />
+                        </DropdownMenuRadioItem>
+                        {["2", "3", "4", "5"].map((n) => (
+                          <DropdownMenuRadioItem key={n} value={n} closeOnClick>
+                            <Option label={`${n} subagents`} hint="Run in parallel" />
                           </DropdownMenuRadioItem>
                         ))}
                       </DropdownMenuRadioGroup>

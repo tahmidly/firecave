@@ -11,6 +11,25 @@ import { Hint } from "@/components/shell/Hint";
 import { IconButton } from "@/components/shell/IconButton";
 import { ProjectAvatar, folderName } from "@/components/shell/ProjectAvatar";
 import { cn } from "@/lib/utils";
+import { Fragment } from "react";
+
+/** Subagents Claude started in a session (Claude Code's Task / Agent tool calls). */
+function subagentsOf(c: Conversation): { id: string; title: string; kind?: string; state: "running" | "done" | "error" }[] {
+  const out: { id: string; title: string; kind?: string; state: "running" | "done" | "error" }[] = [];
+  for (const m of c.messages)
+    for (const t of m.tools) {
+      if (t.name !== "Task" && t.name !== "Agent") continue;
+      let inp: { description?: string; subagent_type?: string; prompt?: string } = {};
+      try {
+        inp = JSON.parse(t.input) as typeof inp;
+      } catch {
+        /* partial input while streaming */
+      }
+      const title = (inp.description || inp.prompt || "Subagent").trim().split(/\r?\n/)[0].slice(0, 80);
+      out.push({ id: t.id, title, kind: inp.subagent_type, state: t.isError ? "error" : t.result !== undefined ? "done" : "running" });
+    }
+  return out;
+}
 
 interface Props {
   list: Conversation[];
@@ -209,8 +228,11 @@ export function Sidebar({
     const active = c.id === activeId && !projectsOpen;
     const running = busyIds.includes(c.id);
     const project = c.cwd ? folderName(c.cwd) : null;
+    // Subagents are listed under the session that is open or still working.
+    const subs = active || running ? subagentsOf(c) : [];
     return (
-      <ContextMenu key={c.id} menu={menuItems(c, isSelected)}>
+      <Fragment key={c.id}>
+      <ContextMenu menu={menuItems(c, isSelected)}>
         <div
           role="button"
           tabIndex={0}
@@ -269,6 +291,38 @@ export function Sidebar({
           </DropdownMenu>
         </div>
       </ContextMenu>
+      {subs.map((a) => {
+        const state = a.state === "running" && !running ? "done" : a.state; // the run ended without a result line
+        return (
+          <div
+            key={a.id}
+            role="button"
+            tabIndex={-1}
+            onClick={() => !busy && onSelect(c.id)}
+            title={a.kind ? `${a.title} · ${a.kind}` : a.title}
+            className={cn(
+              "oc-row flex w-full shrink-0 cursor-default items-center gap-2 rounded-[6px] pe-2 text-faint hover:text-muted-foreground",
+              mobile ? "h-9 text-[13px]" : "h-6 text-[12px]",
+              indent ? "ps-11" : "ps-5",
+            )}
+          >
+            <span className="flex size-3.5 shrink-0 items-center justify-center">
+              {state === "running" ? (
+                <span className="oc-activity scale-75" />
+              ) : state === "error" ? (
+                <Icon name="close" size={12} className="text-destructive" />
+              ) : (
+                <Icon name="check" size={12} className="text-icon-muted" />
+              )}
+            </span>
+            <span className="min-w-0 flex-1 truncate" dir="auto">
+              {a.title}
+            </span>
+            {a.kind && a.kind !== "general-purpose" && <span className="max-w-[35%] shrink-0 truncate text-[11px] text-faint">{a.kind}</span>}
+          </div>
+        );
+      })}
+      </Fragment>
     );
   }
 
